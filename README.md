@@ -13,9 +13,23 @@ The analysis scripts run locally and require no installation of their own depend
 | Section | Purpose |
 |---|---|
 | [`skills/`](skills) | seven skills: six `token-economy-*` — one per language or data format — and `automateskill` |
+| [`skills.js`](skills.js) | installer and version CLI for the skills (`install`, `check`, `bump`, `verify`, `manifest`, `hash`); shared modules in [`lib/`](lib) |
 | [`rules/`](rules) | common rules and the project passport; the stack rules live inside the skills themselves |
 | [`docker-images/`](docker-images) | `docker-compose` for helper services (Hindsight) |
 | [`tests/`](tests) | checks for the skills: self-tests and fixtures |
+
+---
+
+## Installation
+
+The repository ships its own installer (Node ≥ 18, no dependencies), so the recommended way is not manual copying:
+
+```sh
+node skills.js install token-economy-ts --to ~/.zcode/skills
+node skills.js check --dir ~/.zcode/skills
+```
+
+`install` validates `VERSION` and the `SKILL.md` metadata, stages a copy, atomically replaces the previous directory (rollback on failure) and writes the installation mark `.installed.json` (version, hash, file count, date, commit). `check` compares the installed copies against `skills/manifest.json` and prints a status per skill: up to date, outdated, locally modified, not installed, or unknown — including "copied manually without the mark". Manual copying also works; details — [Versions and updates](#versions-and-updates).
 
 ---
 
@@ -247,7 +261,7 @@ Version bump rules: **patch** — fixes that do not change invocations; **minor*
 
 ## How to connect
 
-1. Copy the needed directory from `skills/` into the agent's skills directory (for example `~/.zcode/skills/` for ZCode or `~/.claude/skills/` for Claude Code; for other clients check their path); the tests from `tests/` are not copied. `automateskill` requires ZCode specifically.
+1. Install the skill into the agent's skills directory (for example `~/.zcode/skills/` for ZCode or `~/.claude/skills/` for Claude Code; for other clients check their path): preferably `node skills.js install <name> --to <directory>` (see [Installation](#installation)), or copy the needed directory from `skills/` manually; the tests from `tests/` are not transferred either way. `automateskill` requires ZCode specifically.
 2. Check the path to the scripts: in `SKILL.md` it is denoted `<SCRIPTS_DIR>` or `<SKILL_DIR>` and must point to the skill directory.
 3. Put the rules from `rules/` nearby — only `RULES.md`, `project-passport.md` and `hindsight.md` are copied; the stack rules are not copied separately — they are already inside the skill directory in `references/` and arrive with it (including via `skills.js install`).
 
