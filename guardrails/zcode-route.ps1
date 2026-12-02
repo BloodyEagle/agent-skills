@@ -1,7 +1,7 @@
 ﻿#requires -Version 5.1
 <#
 .SYNOPSIS
-  Переключение LLM-провайдеров ZCode через локальный guardrails-прокси (C:\p\guardrails).
+  Переключение LLM-провайдеров ZCode через локальный guardrails-прокси.
 
 .USAGE
   zcode-route.ps1 -Status              # текущее состояние
@@ -11,6 +11,7 @@
 .NOTES
   - Правит только baseUrl в ~/.zcode/v2/provider_config.json; перед каждой записью — бэкап.
   - Оригинальные URL сохраняются в снапшот (zcode-route-state.json) при -On.
+  - Если прокси провайдера не отвечает, -On его пропускает с предупреждением, остальных переключает.
   - После переключения перезапустите ZCode: конфиг читается при старте.
   - DeepSeek (шаблонный, anthropic-messages на api.deepseek.com/anthropic) переключается инжектом
     api-блока поверх шаблона; -Off удаляет блок и возвращает шаблон. Override шаблона —
@@ -162,14 +163,14 @@ if ($Status -or ($PSCmdlet.ParameterSetName -eq 'status')) { Show-Status; exit 0
 if ($On) {
     Assert-ZcodeClosed
 
+    # Живость прокси: провайдеры с недоступным прокси пропускаем, а не роняем переключение.
+    $alive = @{}
     $checkPorts = @($targets.Values | ForEach-Object { $_.port })
     if ($IncludeZai) { $checkPorts += $zaiTarget.port }
-    $dead = @($checkPorts | Where-Object { -not (Test-ProxyAlive $_) })
+    foreach ($p in ($checkPorts | Select-Object -Unique)) { $alive[$p] = (Test-ProxyAlive $p) }
+    $dead = @($checkPorts | Select-Object -Unique | Where-Object { -not $alive[$_] })
     if ($dead.Count -gt 0) {
-        Write-Host ("Прокси не отвечает на портах: {0}. Стек запущен?" -f ($dead -join ', ')) -ForegroundColor Yellow
-        Write-Host "Запуск: podman compose -f C:\p\guardrails\docker-compose.yml up -d" -ForegroundColor Yellow
-        if (-not $Force) { exit 1 }
-        Write-Host "Продолжаю по -Force (переключу URL, трафик пойдёт мимо фильтра, пока стек не поднят)." -ForegroundColor Yellow
+        Write-Host ("Прокси не отвечает на портах: {0}. Эти провайдеры пропущены." -f ($dead -join ', ')) -ForegroundColor Yellow
     }
 
     $cfg = Load-Config
@@ -185,6 +186,10 @@ if ($On) {
     $applied = 0
     foreach ($id in $targets.Keys) {
         $t = $targets[$id]
+        if (-not $alive[$t.port]) {
+            Write-Host ("  пропущен {0}: прокси на порту {1} не отвечает" -f $t.name, $t.port) -ForegroundColor Yellow
+            continue
+        }
         $rule = Find-Rule $rules $id
         if (-not $rule) { Write-Host ("  пропущен {0}: провайдер не найден" -f $t.name) -ForegroundColor Yellow; continue }
         $hasApi = $rule.config -and $rule.config.PSObject.Properties['api']
@@ -219,22 +224,26 @@ if ($On) {
     }
 
     if ($IncludeZai) {
-        $zrule = Find-Rule $rules $zaiTarget.id
-        if ($zrule) {
-            $hasApi = $zrule.config -and $zrule.config.PSObject.Properties['api']
-            if ($hasApi) {
-                $cur = $zrule.config.api.baseUrl
-                if ($cur -and $cur -ne $zaiTarget.proxy) { $originals[$zaiTarget.id] = $cur }
-                $zrule.config.api.baseUrl = $zaiTarget.proxy
-            } else {
-                $originals[$zaiTarget.id] = $null   # маркер: на OFF удалить блок api целиком
-                $api = [pscustomobject]@{ type = 'anthropic-messages'; baseUrl = $zaiTarget.proxy }
-                $zrule.config | Add-Member -MemberType NoteProperty -Name 'api' -Value $api -Force
-            }
-            $applied++
-            Write-Host ("  {0} -> {1}  (эксперимент: недокументированный override)" -f $zaiTarget.name, $zaiTarget.proxy)
+        if (-not $alive[$zaiTarget.port]) {
+            Write-Host ("  z.ai: пропущен, прокси на порту {0} не отвечает" -f $zaiTarget.port) -ForegroundColor Yellow
         } else {
-            Write-Host "  z.ai: account-провайдер не найден в конфиге" -ForegroundColor Yellow
+            $zrule = Find-Rule $rules $zaiTarget.id
+            if ($zrule) {
+                $hasApi = $zrule.config -and $zrule.config.PSObject.Properties['api']
+                if ($hasApi) {
+                    $cur = $zrule.config.api.baseUrl
+                    if ($cur -and $cur -ne $zaiTarget.proxy) { $originals[$zaiTarget.id] = $cur }
+                    $zrule.config.api.baseUrl = $zaiTarget.proxy
+                } else {
+                    $originals[$zaiTarget.id] = $null   # маркер: на OFF удалить блок api целиком
+                    $api = [pscustomobject]@{ type = 'anthropic-messages'; baseUrl = $zaiTarget.proxy }
+                    $zrule.config | Add-Member -MemberType NoteProperty -Name 'api' -Value $api -Force
+                }
+                $applied++
+                Write-Host ("  {0} -> {1}  (эксперимент: недокументированный override)" -f $zaiTarget.name, $zaiTarget.proxy)
+            } else {
+                Write-Host "  z.ai: account-провайдер не найден в конфиге" -ForegroundColor Yellow
+            }
         }
     } else {
         Write-Host "  z.ai: не тронут (решение владельца; для эксперимента -IncludeZai)" -ForegroundColor DarkGray
