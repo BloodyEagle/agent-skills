@@ -1,5 +1,6 @@
 @echo off
 rem Переключение ZCode <-> guardrails. Примеры:
+rem   zcode-route.cmd -Preview
 rem   zcode-route.cmd -Status
 rem   zcode-route.cmd -On
 rem   zcode-route.cmd -On -IncludeZai
