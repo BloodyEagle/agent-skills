@@ -1,0 +1,123 @@
+# Guardrails-прокси перед LLM-провайдерами: один инстанс на провайдера.
+# Клиент меняет только base URL (см. README.md), auth-ключи проходят насквозь.
+# Запуск: podman compose up -d
+
+name: guardrails
+
+x-guardrails: &guardrails
+  image: ghcr.io/cloud-ru-tech/guardrails-llm-filter:latest
+  restart: unless-stopped
+
+x-guardrails-env: &guardrails-env
+  GUARDRAILS_MODE: "enforce"
+  GUARDRAILS_STORE_BACKEND: "in_memory"
+  GUARDRAILS_LOG_LEVEL: "info"
+  GUARDRAILS_LOG_FORMAT: "text"
+  # заголовок со списком сработавших правил в ответе — для проверки маскирования
+  GUARDRAILS_HEADERS_EXPOSE_TRIGGERED_RULES: "true"
+  GUARDRAILS_AUDIT_ENABLED: "true"
+  GUARDRAILS_AUDIT_STORE_MASKED_TEXTS: "true"
+  GUARDRAILS_AUDIT_STORE_MASKED_RESPONSE_TEXTS: "true"
+
+services:
+  openrouter:
+    <<: *guardrails
+    environment:
+      <<: *guardrails-env
+      GUARDRAILS_UPSTREAM_BASE_URL: "${OPENROUTER_UPSTREAM}"
+      # страховка от singular-пути ".../chat/completion" (без s) в клиентских URL
+      GUARDRAILS_PATHS: "/v1/chat/completion:chat_completions"
+    ports:
+      - "127.0.0.1:8081:8080"
+      - "127.0.0.1:9181:9080"
+
+  agentrouter:
+    <<: *guardrails
+    environment:
+      <<: *guardrails-env
+      GUARDRAILS_UPSTREAM_BASE_URL: "${AGENTROUTER_UPSTREAM}"
+    ports:
+      - "127.0.0.1:8082:8080"
+      - "127.0.0.1:9182:9080"
+
+  blueminds:
+    <<: *guardrails
+    environment:
+      <<: *guardrails-env
+      GUARDRAILS_UPSTREAM_BASE_URL: "${BLUEMINDS_UPSTREAM}"
+    ports:
+      - "127.0.0.1:8083:8080"
+      - "127.0.0.1:9183:9080"
+
+  plusvibeapi:
+    <<: *guardrails
+    environment:
+      <<: *guardrails-env
+      GUARDRAILS_UPSTREAM_BASE_URL: "${PLUSVIBEAPI_UPSTREAM}"
+    ports:
+      - "127.0.0.1:8084:8080"
+      - "127.0.0.1:9184:9080"
+
+  closerouter:
+    <<: *guardrails
+    environment:
+      <<: *guardrails-env
+      GUARDRAILS_UPSTREAM_BASE_URL: "${CLOSEROUTER_UPSTREAM}"
+    ports:
+      - "127.0.0.1:8085:8080"
+      - "127.0.0.1:9185:9080"
+
+  gigachat:
+    <<: *guardrails
+    environment:
+      <<: *guardrails-env
+      GUARDRAILS_UPSTREAM_BASE_URL: "${GIGACHAT_UPSTREAM}"
+    ports:
+      - "127.0.0.1:8086:8080"
+      - "127.0.0.1:9186:9080"
+
+  longcat:
+    <<: *guardrails
+    environment:
+      <<: *guardrails-env
+      GUARDRAILS_UPSTREAM_BASE_URL: "${LONGCAT_UPSTREAM}"
+    ports:
+      - "127.0.0.1:8087:8080"
+      - "127.0.0.1:9187:9080"
+
+  deepseek:
+    <<: *guardrails
+    environment:
+      <<: *guardrails-env
+      GUARDRAILS_UPSTREAM_BASE_URL: "${DEEPSEEK_UPSTREAM}"
+    ports:
+      - "127.0.0.1:8088:8080"
+      - "127.0.0.1:9188:9080"
+
+  # z.ai Coding Plan (anthropic-messages на /api/anthropic).
+  # У ZCode account-провайдеры (account:zai-*) получают URL из шаблона:
+  # перенаправление возможно только правкой api.baseUrl в provider_config.json
+  # (с разрешения владельца). Другие агенты с ключом Coding Plan — просто меняют
+  # base URL на http://127.0.0.1:8089/api/anthropic.
+  # Заготовка на будущее: официальный OpenAI API (api.openai.com).
+  # Для включения: раскомментировать блок и OPENAI_UPSTREAM в .env, затем podman compose up -d.
+  # Клиентский base URL: http://127.0.0.1:8090/v1 (openai-chat-completions и openai-responses).
+  # openai:
+  #   <<: *guardrails
+  #   environment:
+  #     <<: *guardrails-env
+  #     GUARDRAILS_UPSTREAM_BASE_URL: "${OPENAI_UPSTREAM}"
+  #   ports:
+  #     - "127.0.0.1:8090:8080"
+  #     - "127.0.0.1:9190:9080"
+
+  zai:
+    <<: *guardrails
+    environment:
+      <<: *guardrails-env
+      GUARDRAILS_UPSTREAM_BASE_URL: "${ZAI_UPSTREAM}"
+      # страховка для стандартного API /api/paas/v4/chat/completions (без /v1)
+      GUARDRAILS_PATHS: "/chat/completions:chat_completions"
+    ports:
+      - "127.0.0.1:8089:8080"
+      - "127.0.0.1:9189:9080"
