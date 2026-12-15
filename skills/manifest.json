@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generated": "2026-11-23",
+  "generated": "2026-12-15",
   "skills": [
     {
       "name": "automateskill",
@@ -12,10 +12,10 @@
     },
     {
       "name": "token-economy-har",
-      "version": "1.1.5",
-      "updated": "2026-11-23",
+      "version": "1.1.6",
+      "updated": "2026-12-15",
       "files": 17,
-      "sha256": "16b186d69911d8432f7b850fb8c485226b9dc68de5dab8726395a5af59fe790b",
+      "sha256": "83ec43f8a5947583a3c2b62d2353c4a11144c7966ca80d2d14dd2997b37b2930",
       "requires": [
         "node>=18"
       ]
@@ -52,20 +52,20 @@
     },
     {
       "name": "token-economy-py",
-      "version": "1.5.3",
-      "updated": "2026-11-23",
+      "version": "1.5.4",
+      "updated": "2026-12-15",
       "files": 7,
-      "sha256": "904acf8590083d1a0e5b9f8683c4837a67c260de51221222edc282a4a3b8a240",
+      "sha256": "322deb0ba5aa9f9e9792e9eafbc449949bb2e00952f15425dd2e753b414e76e1",
       "requires": [
         "python>=3"
       ]
     },
     {
       "name": "token-economy-ts",
-      "version": "1.7.4",
-      "updated": "2026-11-23",
+      "version": "1.7.5",
+      "updated": "2026-12-15",
       "files": 21,
-      "sha256": "b7b7723afcc2d4ad3f1673129943909ac926c8c3dcee8b992ed4a72ef3804260",
+      "sha256": "e1e079c599fe4758050a49b3383b44d938da0e6d9da76cfc09866e68e0b41a81",
       "requires": [
         "node>=18"
       ]

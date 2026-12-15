@@ -1,6 +1,6 @@
 ---
 name: token-economy-ts
-version: 1.7.4
+version: 1.7.5
 description: 'Навигация и экономный анализ TypeScript/JavaScript-проектов — Angular, React, Node (Express/Fastify/Koa), NestJS, отдельные JS/TS-файлы Vue (не .vue SFC). Звать вместо встроенного поиска (search_files/ripgrep) и перед правкой любого TS/JS-кода: текстовый поиск (search), определения и связи символов (graph symbol/deps/rdeps/path), Angular-селекторы (graph selector), файловые метрики (graph op=metrics), git-хотспоты (graph op=hotspots), JSX-использования (graph op=component), outline крупного файла, сигнатуры библиотек (sig), edit_symbol и Angular generate. Сначала прочитай references/typescript.md, затем graph op=info; Angular/React-профили — по типу проекта или перед профильной командой.'
 ---
 
@@ -35,9 +35,9 @@ TypeScript/JavaScript/Angular, React, Node.js (Express/Fastify/Koa), NestJS и �
 | новая Angular-сущность | generate → scaffold-helper.js |
 | заменить тело метода/функции | edit_symbol → edit-symbol.js |
 
-## MegaMemory и scope
+## Scope
 
-При доступной MegaMemory применяй общий порядок из `rules/RULES.md`, раздел «megamemory»: релевантная память → квалификация → актуальная навигация → необходимые диапазоны → проверенная запись. Без памяти действуй обычным путём. Декларация action/payload ниже не является executable dispatcher. Cwd — корень анализируемого проекта, каталог scripts задаётся независимо абсолютным путём.
+Декларация action/payload ниже не является executable dispatcher. Cwd — корень анализируемого проекта, каталог scripts задаётся независимо абсолютным путём.
 
 Правила стека — `references/typescript.md` в этом же каталоге скилла: прочитай перед первой командой сессии, затем вызови `graph op=info`. Профильные `references/angular.md` / `references/react.md` читай после определения соответствующего типа, а также перед `selector`/`generate` или `component` соответственно независимо от projectType: у команд отдельные гейты. Путь относительный от каталога скилла, а не от корня агента.
 
