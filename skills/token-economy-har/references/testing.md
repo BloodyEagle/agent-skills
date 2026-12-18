@@ -5,7 +5,7 @@
 Тесты, фикстуры и benchmark находятся в репозитории разработки, в `tests/token-economy-har/`; в скопированный скилл они не входят. `<REPO_DIR>` означает корень репозитория `agent-skills`. Node.js >= 18; `npm install` не нужен. На Windows передавай файлы поимённо, не каталог.
 
 ```powershell
-node --test "<REPO_DIR>\tests\token-economy-har\har.test.js" "<REPO_DIR>\tests\token-economy-har\parse.test.js" "<REPO_DIR>\tests\token-economy-har\redact.test.js"
+node --test "<REPO_DIR>\tests\token-economy-har\har.test.js" "<REPO_DIR>\tests\token-economy-har\parse.test.js" "<REPO_DIR>\tests\token-economy-har\redact.test.js" "<REPO_DIR>\tests\token-economy-har\salvage.test.js"
 node --test "<REPO_DIR>\tests\token-economy-har\compact-list.test.js" "<REPO_DIR>\tests\token-economy-har\compact-entry.test.js" "<REPO_DIR>\tests\token-economy-har\compact-values.test.js" "<REPO_DIR>\tests\token-economy-har\compact-cli.test.js" "<REPO_DIR>\tests\token-economy-har\compact-format.test.js" "<REPO_DIR>\tests\token-economy-har\compact-analysis.test.js" "<REPO_DIR>\tests\token-economy-har\compact-budget.test.js" "<REPO_DIR>\tests\token-economy-har\compact-combinations.test.js" "<REPO_DIR>\tests\token-economy-har\compact-docs.test.js"
 ```
 

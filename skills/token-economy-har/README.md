@@ -7,7 +7,7 @@ Token-efficient HAR parsing on Node.js without npm dependencies. Use it to summa
 ## Requirements
 
 - **Node.js 18 or newer.**
-- **No npm dependencies:** the directory works as a whole copy, `npm install` is not needed. `har.js` sits next to this README.
+- **No npm dependencies:** the directory works as a whole copy, `npm install` is not needed. `har.js` sits next to this README; `salvage.js` recovers broken files.
 - **Input:** a `.har` file (`--file path` or `--file=path`); without `-f`/`--file`, or with `-f -`, the HAR is read from stdin. Entry indexes start at **0** and are the same in every command.
 
 ## Install
@@ -39,6 +39,23 @@ The order for a new capture: `info`, then `slow` or `errors`, then `content` and
 | `redact -o clean.har` | A valid HAR without standard secrets; the original size figures are kept |
 
 All commands support `--json`; `--pretty` formats JSON only together with `--json`. `--compact` is opt-in together with `--json` — read `references/compact-output.md` before use or decoding.
+
+## Recovering a broken HAR
+
+Strict `har.js` commands fail with a broken-HAR error (exit 2) on truncated or damaged files. A separate entry point next to `har.js` recovers them:
+
+```powershell
+node "<SKILL_DIR>\salvage.js" -f "broken.har" -o "fixed.har" --dump-dir "pieces"
+node "<SKILL_DIR>\salvage.js" -f "broken.har" --dry-run --json
+```
+
+- `-o` writes a valid HAR that opens in browser DevTools and is parsed by the regular `har.js` commands; the destination must not exist. Without `-o` — report only; without `-f` or with `-f -` — stdin. `--limit N` bounds the `items` list (default 30); `--pretty` works only together with `--json`; there is no `--compact`.
+- `--dump-dir DIR` (must not exist) dumps the broken pieces separately: `broken-NNNN.json` — unrepairable fragments byte for byte, `repaired-NNNN.json` — original raw fragments of repaired records and glued chunks, `manifest.json` — the map: source index, byte offset, size, cause, strategy. Pieces are exact for valid UTF-8 sources; without a dump dir the pieces are reachable via offsets in the report.
+- Repair strategies per chunk: bare `NaN`/`Infinity`/`undefined` are replaced with null; a truncated tail is completed (closing strings and brackets, cutting dangling literals and commas) or trimmed by the last commas; a glued chunk is re-split string-aware and blind by `},{` boundaries. Repaired entries get only the missing mandatory HAR fields and an `_salvage` marker; intact entries are copied byte for byte. Values repaired to null are not replaced with zeros.
+- The `log` metadata is restored from the document prefix and suffix (including `pages` and root keys); otherwise `version: "1.2"` and a salvage creator are synthesized.
+- The `--json` report carries `recovered` (entries/asIs/repaired/broken/resplitRecovered), `log`, `trailing`, `items` with the source index, byte offset, size, strategy and an error without body fragments, plus `total/shown/omitted/truncated`; the hard 200-line/8 KiB cap applies. Text mode is a short summary. `--dry-run` analyzes without writing (incompatible with `--dump-dir`).
+- Exit codes: **0** — at least one record recovered; **1** — the file is already valid (nothing written) or no records could be recovered (a valid skeleton is written); **2** — bad arguments, a read/write error or an existing destination.
+- Limitations: encoding damage is not repaired; an odd quote count can glue the neighboring record into the broken piece — re-splitting saves the tail via `},{` but is not guaranteed; indexes in the fixed file differ from the source — map them via `sourceIndex`/`offset` in the report and manifest.
 
 ## Output limits
 

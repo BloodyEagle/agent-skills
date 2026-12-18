@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generated": "2026-12-15",
+  "generated": "2026-12-18",
   "skills": [
     {
       "name": "automateskill",
@@ -12,10 +12,10 @@
     },
     {
       "name": "token-economy-har",
-      "version": "1.1.6",
-      "updated": "2026-12-15",
-      "files": 17,
-      "sha256": "83ec43f8a5947583a3c2b62d2353c4a11144c7966ca80d2d14dd2997b37b2930",
+      "version": "1.2.0",
+      "updated": "2026-12-18",
+      "files": 19,
+      "sha256": "2e70d3676c1c8d511e9b530d3805ee854c7f2ba36898b33d9db2ea871da73588",
       "requires": [
         "node>=18"
       ]

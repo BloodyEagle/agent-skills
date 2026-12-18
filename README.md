@@ -151,7 +151,8 @@ The `har.js` script (Node.js ≥ 18, no dependencies) for `.har` files that must
 - `dup` — duplicates and near-duplicates by exact URL, normalized and by body hash;
 - `search`, `entry` — selection and a single record with a body (only on explicit request and capped);
 - `waterfall`, `diff` — starts and durations, comparison of two captures;
-- `redact` — scrub `Authorization`, `Cookie` and tokens before handing the file over.
+- `redact` — scrub `Authorization`, `Cookie` and tokens before handing the file over;
+- `salvage.js` — recover a truncated or corrupted capture: writes a valid HAR (`-o`) and dumps unrepairable pieces separately (`--dump-dir`).
 
 All commands support `--json`. For repetitive structures `--json --compact` returns a self-contained `har-compact-v1` only when it is shorter than the plain JSON; short and diagnostic answers stay in the legacy form. Lossless means reversibility relative to the already capped legacy JSON of the command, not preservation of the whole original HAR.
 
