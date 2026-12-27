@@ -2278,6 +2278,10 @@ if (op === 'selftest') {
     chk('search: совпадение в .ts', !!s1.matches && s1.matches.some((m) => m.file.includes('profile.component.ts')), s1.error || JSON.stringify(s1));
     const s2 = json('code-searcher.js', ['query=app-profile', 'ext=.html', 'files=1']);
     chk('search: ext=.html + files=1', s2.files && s2.files.some((f) => f.file.includes('app.component.html')), s2.error || JSON.stringify(s2));
+    // задача 1: vue — .vue в дефолтном списке search
+    w('src/app/card.vue', '<template><div>vue-default-ext-needle</div></template>\n');
+    const s3 = json('code-searcher.js', ['query=vue-default-ext-needle']);
+    chk('search: .vue в дефолтном списке расширений', s3.matches && s3.matches.some((m) => m.file.endsWith('card.vue')), s3.error || JSON.stringify(s3));
 
     // graph-tool
     const g1 = json('graph-tool.js', ['op=symbol', 'name=UserService']);
@@ -2380,7 +2384,7 @@ if (op === 'selftest') {
     chk('component: jsx-индекс служебный — не попадает в graph-deps.json', !dumped3.includes('jsxUsages') && !dumped3.includes('jsxByName'), 'jsx-поля в сериализации');
     fs.writeFileSync(path.join(dir3, 'package.json'), '{"name":"selftest-react","dependencies":{"fake-lib":"^1.0.0"}}');
     const c2 = run3(['op=component', 'name=UserCard']);
-    chk('component: без react-зависимости — REACT_ERROR до построения графа', c2.startsWith('React не найден'), c2.slice(0, 200));
+    chk('component: без react-зависимости — REACT_ERROR до построения графа', c2.startsWith('React или Vue не найден'), c2.slice(0, 200));
     fs.rmSync(dir3, {recursive: true, force: true});
 
     fs.rmSync(dir, {recursive: true, force: true});

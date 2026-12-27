@@ -47,7 +47,7 @@ function runSearch(params, shared) {
     const root = params.root || (fs.existsSync(path.join(cwd, 'src')) ? 'src' : '.');
 
     // Несколько расширений за вызов: ext=.ts,.html
-    const exts = String(params.ext || SOURCE_EXT.join(',')).split(',').map(s => s.trim()).filter(Boolean)
+    const exts = String(params.ext || [...SOURCE_EXT, '.vue'].join(',')).split(',').map(s => s.trim()).filter(Boolean)
         .map(s => s.startsWith('.') ? s : '.' + s);
     // i=1 — без учёта регистра; regex=1 — query как регулярное выражение;
     // word=1 — совпадение по границам TS/JS-идентификатора (см. заголовок файла);
