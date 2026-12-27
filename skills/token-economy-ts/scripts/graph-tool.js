@@ -1717,6 +1717,7 @@ function opInfo(g, p) {
     const KEY_DEPS = ['@angular/core', '@angular/cli', '@angular/material', '@angular/cdk', 'typescript', 'rxjs', 'zone.js',
         '@ngrx/store', '@ngrx/effects', '@ngrx/component-store', 'jest', 'karma', 'cypress', 'playwright', 'eslint', 'prettier',
         'react', 'react-dom', 'next',
+        'vue', 'vue-router', 'pinia', 'vuex', 'nuxt',
         '@nestjs/core', '@nestjs/common', 'express', 'fastify', 'koa', '@hapi/hapi'];
     const key = {};
     for (const k of KEY_DEPS) if (deps[k]) key[k] = deps[k];
@@ -1732,7 +1733,7 @@ function opInfo(g, p) {
     if (!tc) warnings.push('tsconfig.json не найден или не разобран');
     const paths = tc && tc.paths ? Object.keys(tc.paths).slice(0, 10) : [];
     const aj = ['angular.json', '.angular.json'].some((f) => fs.existsSync(path.join(cwd, f)));
-    // Тип проекта: angular | react | nest | node | ts — от него зависит, какой набор правил скилла применяет агент.
+    // Тип проекта: angular | react | vue | nest | node | ts — от него зависит, какой набор правил скилла применяет агент.
     const hasDep = (k) => !!deps[k];
     const serverDep = ['express', 'fastify', 'koa', '@hapi/hapi'].find(hasDep) || null;
     // react-пакет ищем во всех 4 секциях package.json (как isReact в lib/files.js); react-dom/next сами тип не задают.
@@ -1742,16 +1743,30 @@ function opInfo(g, p) {
         : null;
     const reactMajor = reactSpec ? parseReactMajor(reactSpec) : null;
     const reactDetected = !!reactSpec && (reactMajor === null || reactMajor >= 16);
+    // vue-пакет ищем в тех же 4 секциях package.json; версия на тип не влияет (Vue 2 и 3 — одинаковые SFC и теги).
+    const vueSpec = pkg
+        ? ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
+            .map((k) => pkg[k] && pkg[k].vue).find(Boolean) || null
+        : null;
+    const vueMajor = vueSpec ? parseReactMajor(vueSpec) : null;
+    const vueDetected = !!vueSpec;
     const projectType = (aj || hasDep('@angular/core')) ? 'angular'
         : reactDetected ? 'react'
-            : Object.keys(deps).some((k) => k.startsWith('@nestjs/')) ? 'nest'
-                : serverDep ? 'node' : 'ts';
+            : vueDetected ? 'vue'
+                : Object.keys(deps).some((k) => k.startsWith('@nestjs/')) ? 'nest'
+                    : serverDep ? 'node' : 'ts';
     if (projectType === 'angular' && !aj)
         warnings.push('angular.json не найден: @angular/core есть в зависимостях, но CLI-конфига нет (workspace-пакет?)');
     if (reactSpec && reactMajor !== null && reactMajor < 16)
         warnings.push('react ' + reactSpec + ': поддерживается react >= 16, projectType=react не устанавливается');
     if (reactSpec && reactMajor === null)
         warnings.push('версия react (' + reactSpec + ') не распознана — projectType=react установлен по присутствию пакета');
+    if (vueSpec && vueMajor !== null && vueMajor < 3)
+        warnings.push('vue ' + vueSpec + ': это Vue 2 — профиль references/vue.md описывает Vue 3');
+    if (vueSpec && vueMajor === null)
+        warnings.push('версия vue (' + vueSpec + ') не распознана — projectType=vue установлен по присутствию пакета');
+    if (reactDetected && vueDetected)
+        warnings.push('обнаружены react и vue — projectType=react (приоритет); для Vue-пакетов вызывайте info в их каталоге');
     let gi = '';
     try {
         gi = fs.readFileSync(path.join(cwd, '.gitignore'), 'utf8');
@@ -2353,6 +2368,19 @@ if (op === 'selftest') {
     fs.writeFileSync(path.join(dir2, 'package.json'), '{"name":"selftest-app","dependencies":{"react":"15.6"}}');
     const i6 = info2();
     chk('info: react 15.6 → projectType=ts и warning', i6.projectType === 'ts' && (i6.warnings || []).some((w) => w.includes('react >= 16')), JSON.stringify(i6).slice(0, 160));
+    // задача 2: vue projectType и keyDeps
+    fs.writeFileSync(path.join(dir2, 'package.json'), '{"name":"selftest-app","dependencies":{"vue":"^3.5.0","pinia":"^2.1.0"}}');
+    const i7 = info2();
+    chk('info: vue ^3.5 + pinia → projectType=vue и keyDeps.vue', i7.projectType === 'vue' && i7.keyDeps && i7.keyDeps.vue === '^3.5.0', JSON.stringify(i7).slice(0, 160));
+    fs.writeFileSync(path.join(dir2, 'package.json'), '{"name":"selftest-app","dependencies":{"vue":"2.6.14"}}');
+    const i8 = info2();
+    chk('info: vue 2.6.14 → projectType=vue и warning про Vue 2', i8.projectType === 'vue' && (i8.warnings || []).some((w) => w.includes('Vue 2')), JSON.stringify(i8).slice(0, 160));
+    fs.writeFileSync(path.join(dir2, 'package.json'), '{"name":"selftest-app","dependencies":{"vue":"latest"}}');
+    const i9 = info2();
+    chk('info: vue latest → projectType=vue и warning про версию', i9.projectType === 'vue' && (i9.warnings || []).some((w) => w.includes('не распознана')), JSON.stringify(i9).slice(0, 160));
+    fs.writeFileSync(path.join(dir2, 'package.json'), '{"name":"selftest-app","dependencies":{"react":"^18.0.0","vue":"^3.5.0"}}');
+    const i10 = info2();
+    chk('info: react + vue → projectType=react и warning про vue', i10.projectType === 'react' && (i10.warnings || []).some((w) => w.includes('vue')), JSON.stringify(i10).slice(0, 160));
     fs.rmSync(dir2, {recursive: true, force: true});
 
     // задача 3: react op=component — definedIn и использования JSX-компонентов (мини-проект dir3)
