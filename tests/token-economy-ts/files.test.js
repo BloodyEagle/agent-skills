@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const path = require('path');
 const {project, json} = require('./helpers');
-const {SOURCE_EXT, IGNORED_DIRS, walk, isReact, parseReactMajor, REACT_ERROR} = require('../../skills/token-economy-ts/scripts/lib/files');
+const {SOURCE_EXT, IGNORED_DIRS, walk, isReact, isVue, parseReactMajor, parseMajor, REACT_ERROR} = require('../../skills/token-economy-ts/scripts/lib/files');
 
 const found = result => result.matches.map(m => m.file.replace(/\\/g, '/'));
 
@@ -108,4 +108,32 @@ test('isReact: react < 16 и отсутствие react дают false', () => {
         pkg(JSON.stringify({dependencies: {'react-dom': '^18.0.0'}})), {empty: true});
     project(root => assert.equal(isReact(root), false, 'нет package.json'), {}, {empty: true});
     project(root => assert.equal(isReact(root), false, 'битый package.json'), pkg('{oops'), {empty: true});
+});
+
+test('isVue: пакет vue в любой секции package.json, версия не гейт', () => {
+    project(root => assert.equal(isVue(root), true, 'vue 3'),
+        {['package.json']: JSON.stringify({dependencies: {vue: '^3.5.13'}})}, {empty: true});
+    project(root => assert.equal(isVue(root), true, 'vue 2.6'),
+        {['package.json']: JSON.stringify({dependencies: {vue: '^2.6.14'}})}, {empty: true});
+    project(root => assert.equal(isVue(root), true, 'devDependencies'),
+        {['package.json']: JSON.stringify({devDependencies: {vue: '3.5.13'}})}, {empty: true});
+    project(root => assert.equal(isVue(root), true, 'peerDependencies'),
+        {['package.json']: JSON.stringify({peerDependencies: {vue: '^2.7.16'}})}, {empty: true});
+});
+
+test('isVue: vue-инструменты без пакета vue, нет или битый package.json дают false', () => {
+    const pkg = content => ({['package.json']: content});
+    project(root => assert.equal(isVue(root), false, '@vue/cli-service'),
+        pkg(JSON.stringify({devDependencies: {'@vue/cli-service': '^5.0.0'}})), {empty: true});
+    project(root => assert.equal(isVue(root), false, 'vue-router + pinia'),
+        pkg(JSON.stringify({dependencies: {'vue-router': '^4.4.0', pinia: '^2.2.0'}})), {empty: true});
+    project(root => assert.equal(isVue(root), false, 'нет package.json'), {}, {empty: true});
+    project(root => assert.equal(isVue(root), false, 'битый package.json'), pkg('{oops'), {empty: true});
+});
+
+test('parseMajor: range-спецификаторы Vue и React', () => {
+    assert.equal(parseMajor('3.5.13'), 3);
+    assert.equal(parseMajor('^2.7.16'), 2);
+    assert.equal(parseMajor('latest'), null);
+    assert.equal(parseMajor('npm:vue@3.4.21'), 3);
 });

@@ -69,6 +69,16 @@ test('TS docs: selector/symbol маршруты и TypeScript-before-info/profil
     assert.match(react, /после `graph op=info`[^\n]*перед `op=component` независимо от projectType/);
 });
 
+test('TS docs: Vue-профиль references/vue.md упомянут в SKILL.md и rules/RULES.md', () => {
+    const root = path.resolve(__dirname, '..', '..');
+    const skill = fs.readFileSync(path.join(root, 'skills/token-economy-ts/SKILL.md'), 'utf8');
+    const rules = fs.readFileSync(path.join(root, 'rules/RULES.md'), 'utf8');
+    assert.match(skill, /references\/vue\.md/);
+    assert.match(skill, /projectType=vue[^\n]*references\/vue\.md/);
+    assert.match(rules, /references\/vue\.md/);
+    assert.match(rules, /Angular\/React-reference[^\n]*после определения[^\n]*до профильной операции/);
+});
+
 test('TS docs: requests_file имеет единый regular/lexical/realpath контракт', () => {
     const root = path.resolve(__dirname, '..', '..', 'skills/token-economy-ts');
     for (const file of ['SKILL.md', 'README.ru.md']) {

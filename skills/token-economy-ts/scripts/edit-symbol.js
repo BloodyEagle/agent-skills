@@ -1,6 +1,11 @@
-// edit-symbol.js — хирургическая замена тела функции/метода в TS/JS/TSX/JSX/MJS/CJS (action: edit_symbol).
+// edit-symbol.js — хирургическая замена тела функции/метода в TS/JS/TSX/JSX/MJS/CJS и
+// <script>-блоках Vue SFC (.vue) (action: edit_symbol).
 // Заменяет ТОЛЬКО содержимое между { и } тела указанного символа: подпись, JSDoc, декораторы
 // и остальные байты файла не меняются (BOM, CRLF/LF и соседний код — байт в байт).
+//
+// Vue SFC (.vue): поиск, отступы и правка идут по script-проекции lib/sfc.js (вне <script>
+// пробелы, длина и номера строк совпадают с файлом); валидируются проекционные тексты до и
+// после, а итоговый текст собирается из исходника — <template> и <style> остаются байт в байт.
 //
 // Символы: save | UserService.save | UserService.constructor | get:prop | set:prop |
 //          UserService.get:prop | arrow-свойства класса (onClick = (e) => {…}) |
@@ -36,6 +41,7 @@
 const fs = require('fs');
 const path = require('path');
 const {SOURCE_EXT} = require('./lib/files');
+const {parseSfc} = require('./lib/sfc');
 // Общие помощники маски и скобок — общий код с lib/ranges.js (один алгоритм, один источник).
 const {skipWs, prevNonWs, prevWord, readWord, matchBrace, matchParen, prev2, maskCode} = require('./lib/mask');
 
@@ -92,7 +98,7 @@ const absFile = path.resolve(cwd, args.file);
         fail('file вне рабочей директории запрещён: ' + args.file); // правило 11 скилла
 }
 const sourceExt = path.extname(absFile).toLowerCase();
-if (!SOURCE_EXT.includes(sourceExt)) fail('допустимы только файлы ' + SOURCE_EXT.join('/') + ': ' + args.file);
+if (!SOURCE_EXT.includes(sourceExt) && sourceExt !== '.vue') fail('допустимы только файлы ' + SOURCE_EXT.join('/') + ': ' + args.file);
 if (!fs.existsSync(absFile) || !fs.statSync(absFile).isFile()) fail('файл не найден: ' + args.file);
 if (fs.statSync(absFile).size > 2 * 1024 * 1024) fail('файл больше 2 МБ — edit_symbol не предназначен для бандлов');
 
@@ -145,13 +151,23 @@ if (Buffer.byteLength(bodyRaw, 'utf8') > 512 * 1024) fail('тело больше
 if (bodyRaw.charCodeAt(0) === 0xFEFF) bodyRaw = bodyRaw.slice(1); // BOM от PowerShell 5.1 (Set-Content -Encoding UTF8)
 
 // исходник: снимаем BOM (вернём при записи), определяем EOL
-let src = fs.readFileSync(absFile, 'utf8');
-const bom = src.charCodeAt(0) === 0xFEFF;
-if (bom) src = src.slice(1);
-const nlPos = src.indexOf('\n');
-const eol = nlPos > 0 && src[nlPos - 1] === '\r' ? '\r\n' : '\n';
-const isJsx = sourceExt === '.tsx' || sourceExt === '.jsx';
-const isJavaScript = sourceExt !== '.ts' && sourceExt !== '.tsx';
+let fileText = fs.readFileSync(absFile, 'utf8');
+const bom = fileText.charCodeAt(0) === 0xFEFF;
+if (bom) fileText = fileText.slice(1);
+const orig = fileText; // исходник без BOM — из него собирается итоговый текст записи
+const nlPos = fileText.indexOf('\n');
+const eol = nlPos > 0 && fileText[nlPos - 1] === '\r' ? '\r\n' : '\n';
+let src = orig;
+let isJsx = sourceExt === '.tsx' || sourceExt === '.jsx';
+let isJavaScript = sourceExt !== '.ts' && sourceExt !== '.tsx';
+if (sourceExt === '.vue') {
+    // SFC: разбор и позиции — по script-проекции (вне <script> пробелы, длина и строки те же);
+    // lang определяет JSX/JS-режим маски и TS-движка. Шаблон и стили в правку не входят.
+    const sfc = parseSfc(orig);
+    src = sfc.scriptText;
+    isJsx = sfc.lang === 'tsx' || sfc.lang === 'jsx';
+    isJavaScript = sfc.lang === 'js' || sfc.lang === 'jsx';
+}
 
 // строки/позиции
 function lineStartsOf(text) {
@@ -625,20 +641,15 @@ function normalizeBody(raw, ctx) {
     return rel.map((l) => l.trim() ? base + l : '').join(eol);
 }
 
-function buildContent(innerStart, innerEnd, newBody, declIndent) {
+// Содержимое между { и } нового тела — считается по проекции (src): смещения, отступы
+// и закрывающая скобка совпадают с файлом. Итоговый текст собирается отдельно из orig.
+function buildInner(innerStart, innerEnd, newBody, declIndent) {
     const oldInner = src.slice(innerStart, innerEnd);
     const closeIsFirst = src.slice(lineStartOf(innerEnd), innerEnd).trim() === '';
-    let inner;
-    if (!newBody) inner = '';
-    else if (closeIsFirst) {
-        inner = eol + newBody + eol + src.slice(lineStartOf(innerEnd), innerEnd);
-    } else if (!oldInner) {
-        // пустое старое тело {…} на одной строке — разворачиваем в блок
-        inner = eol + newBody + eol + declIndent;
-    } else {
-        inner = ' ' + newBody + ' '; // однострочный стиль — держим в тех же скобках
-    }
-    return src.slice(0, innerStart) + inner + src.slice(innerEnd);
+    if (!newBody) return '';
+    if (closeIsFirst) return eol + newBody + eol + src.slice(lineStartOf(innerEnd), innerEnd);
+    if (!oldInner) return eol + newBody + eol + declIndent; // пустое тело {…} на одной строке — разворачиваем в блок
+    return ' ' + newBody + ' '; // однострочный стиль — держим в тех же скобках
 }
 
 // ---------- 6. Главная логика ----------
@@ -663,14 +674,17 @@ if (src[braceOpen] !== '{' || src[innerEnd] !== '}')
 
 const indents = computeIndents(mask, braceOpen, innerStart, innerEnd);
 const newBody = normalizeBody(bodyRaw, indents);
-let newContent = buildContent(innerStart, innerEnd, newBody, indents.declIndent);
+const inner = buildInner(innerStart, innerEnd, newBody, indents.declIndent);
+// проекционный текст — для валидации и строк отчёта; итоговый — из orig (шаблон/стили не тронуты)
+const newProjected = src.slice(0, innerStart) + inner + src.slice(innerEnd);
+const newContent = orig.slice(0, innerStart) + inner + orig.slice(innerEnd);
 
-// валидация нового содержимого
+// валидация нового содержимого — по проекциям: скобки {{ }} шаблона и CSS не должны мешать
 if (ts) {
     const scriptKind = isJavaScript
         ? (isJsx ? ts.ScriptKind.JSX : ts.ScriptKind.JS)
         : (isJsx ? ts.ScriptKind.TSX : ts.ScriptKind.TS);
-    const sfNew = ts.createSourceFile(absFile, newContent, ts.ScriptTarget.Latest, false, scriptKind);
+    const sfNew = ts.createSourceFile(absFile, newProjected, ts.ScriptTarget.Latest, false, scriptKind);
     if (sfNew.parseDiagnostics.length > baseDiags) {
         const d = sfNew.parseDiagnostics[baseDiags];
         const msg = ts.flattenDiagnosticMessageText(d.messageText, ' ');
@@ -678,7 +692,7 @@ if (ts) {
         fail('новое тело не проходит синтаксическую проверку TypeScript (L' + line + '): ' + msg + ' — файл НЕ изменён');
     }
 } else {
-    if (bracketsBalanced(src) && !bracketsBalanced(newContent))
+    if (bracketsBalanced(src) && !bracketsBalanced(newProjected))
         fail('новое тело нарушает баланс скобок — файл НЕ изменён');
 }
 
@@ -692,7 +706,7 @@ function newLineIndex(off) {
     }
     return lo;
 }
-const closeBraceNew = newContent.length - (src.length - innerEnd); // позиция «}» в новом тексте
+const closeBraceNew = newContent.length - (orig.length - innerEnd); // позиция «}» в новом тексте
 const fromLine = newLineIndex(braceOpen) + 1;
 const toLine = newLineIndex(closeBraceNew) + 1;
 

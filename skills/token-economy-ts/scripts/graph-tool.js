@@ -1,4 +1,4 @@
-// graph-tool.js — граф зависимостей TS/JS-проекта, HTML-шаблонов и стилей (CSS/SCSS/Sass/Less).
+// graph-tool.js — граф зависимостей TS/JS-проекта, Vue SFC (.vue), HTML-шаблонов и стилей (CSS/SCSS/Sass/Less).
 // Один раз строит graph-deps.json, дальше отвечает на навигационные вопросы без обхода
 // репозитория: где определён символ, кто импортирует/использует файл, цепочка связей, циклы.
 // Актуальность проверяет сам (mtime, список файлов, angular.json/tsconfig) и перестраивает
@@ -11,12 +11,14 @@
 //   html  → ts               компонент/директива/пайп, использованные в шаблоне (по selector / name)
 //   html  → стиль            <link rel="stylesheet" href="…"> (index.html)
 //   стиль → стиль            @use / @forward / @import / @plugin
+//   sfc   → sfc/ts/js        импорты из <script> / <script setup>
 // Определения в стилях попадают в symbols: $var, @mixin, @function, Less @var и .mixin(), --custom-prop.
 
 const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
-const {SOURCE_EXT, IGNORED_DIRS, walk: walkFiles, isAngular, isReact, parseReactMajor, ANGULAR_ERROR, REACT_ERROR} = require('./lib/files');
+const {SOURCE_EXT, IGNORED_DIRS, walk: walkFiles, isAngular, isReact, isVue, parseReactMajor, ANGULAR_ERROR, REACT_ERROR} = require('./lib/files');
+const {parseSfc, foldName} = require('./lib/sfc');
 const {parseSymbols, sourceCodeMask, isArrowExpression} = require('./lib/symbols');
 const {entityRanges} = require('./lib/ranges');
 const {parseRefLocator, SUPPORTED_READ_KINDS} = require('./lib/refs');
@@ -76,7 +78,7 @@ function setScope(p) {
 }
 const GRAPH_FILE = path.join(cwd, 'graph-deps.json');
 const CACHE_FILE = path.join(cwd, '.graph-deps-cache.json');
-const GRAPH_VERSION = 11; // v11: JSX-index исключает .ts assertions/generics
+const GRAPH_VERSION = 12; // v12: SFC .vue — узлы sfc, индекс шаблонных тегов
 const MAX_BYTES = 1024 * 1024; // файлы крупнее (бандлы, вендорные стили) в граф не берём
 const NG_KINDS = {
     Component: 'component',
@@ -86,7 +88,7 @@ const NG_KINDS = {
     NgModule: 'ngmodule'
 };
 const KIND_PRI = {component: 5, directive: 4, pipe: 3, injectable: 3, ngmodule: 2, class: 1};
-const KNOWN_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|html|css|scss|sass|less)$/i;
+const KNOWN_EXT = /\.(ts|tsx|js|jsx|mjs|cjs|vue|html|css|scss|sass|less)$/i;
 const ASSET_EXT = /\.(html|css|scss|sass|less)(\?.*)?$/i;
 const JSON_RESOURCE_EXT = /\.json(?:[?#].*)?$/i;
 const CONFIG_FILES = ['angular.json', '.angular.json', 'tsconfig.json', 'package.json'];
@@ -118,10 +120,11 @@ const statOf = (f) => {
 };
 
 /**
- * Тип файла по имени: 'ts' | 'js' | 'html' | 'style' | null.
+ * Тип файла по имени: 'ts' | 'js' | 'vue' | 'html' | 'style' | null.
  */
 function fileType(name) {
     const ext = path.extname(name).toLowerCase();
+    if (ext === '.vue') return 'vue';
     if (SOURCE_EXT.includes(ext)) return ext === '.ts' || ext === '.tsx' ? 'ts' : 'js';
     if (/\.html$/i.test(name)) return 'html';
     if (/\.(css|scss|sass|less)$/i.test(name)) return 'style';
@@ -145,7 +148,7 @@ function collectFiles(dir) {
         }
     }
     check(dir);
-    return walkFiles(dir, {ext: [...SOURCE_EXT, '.mts', '.cts', '.html', '.css', '.scss', '.sass', '.less'], ignored: [...IGNORED_DIRS, '.megamemory']})
+    return walkFiles(dir, {ext: [...SOURCE_EXT, '.mts', '.cts', '.vue', '.html', '.css', '.scss', '.sass', '.less'], ignored: [...IGNORED_DIRS, '.megamemory']})
         .filter((p) => {
             const type = fileType(p);
             if (/\.(mts|cts)$/i.test(p)) { scanExcluded.add(toPosix(p)); return false; }
@@ -721,6 +724,35 @@ function collectJsxTags(mask, lineAt) {
 }
 
 /**
+ * Теги компонентов в шаблоне Vue SFC (op=component): <UserCard, <user-card, <userCard.
+ * Нативные теги (div, slot, template) не индексируются; ключ — свёрнутое имя (foldName),
+ * поэтому PascalCase, kebab-case и camelCase сводятся к одному компоненту. HTML-комментарии
+ * уже заменены пробелами в lib/sfc.js.
+ */
+function collectTemplateTags(template) {
+    const out = [];
+    if (!template) return out;
+    const starts = [0];
+    for (let i = 0; i < template.text.length; i++) if (template.text[i] === '\n') starts.push(i + 1);
+    const lineAt = (idx) => {
+        let lo = 0, hi = starts.length - 1;
+        while (lo < hi) {
+            const mid = (lo + hi + 1) >> 1;
+            if (starts[mid] <= idx) lo = mid; else hi = mid - 1;
+        }
+        return lo + 1;
+    };
+    const re = /<([A-Za-z][\w-]*)(?=[\s/>])/g;
+    let m;
+    while ((m = re.exec(template.text))) {
+        const tag = m[1];
+        if (!/[A-Z]/.test(tag) && !tag.includes('-')) continue;
+        out.push({name: foldName(tag), tag, line: template.contentStartLine - 1 + lineAt(m.index)});
+    }
+    return out;
+}
+
+/**
  * Разбирает содержимое TS/JS: импорты, экспорты, объявления с номерами строк
  * и диапазонами (lib/ranges.js), а для @Component — templateUrl, styleUrl(s)
  * и использование в inline-template.
@@ -868,10 +900,22 @@ function parseTs(content, sourceType = 'ts', jsx = false) {
     };
 }
 
+/**
+ * Разбирает Vue SFC: скрипт — обычным parseTs по проекции lib/sfc.js (номера строк совпадают
+ * с файлом), шаблон — в tagUsages.
+ */
+function parseVue(content) {
+    const sfc = parseSfc(content);
+    const data = parseTs(sfc.scriptText, sfc.lang === 'ts' || sfc.lang === 'tsx' ? 'ts' : 'js',
+        sfc.lang === 'tsx' || sfc.lang === 'jsx');
+    return {...data, lang: sfc.lang, tagUsages: collectTemplateTags(sfc.template)};
+}
+
 function parseFile(content, rel) {
     const type = fileType(rel);
     if (type === 'html') return parseHtml(content);
     if (type === 'style') return parseStyle(content, rel);
+    if (type === 'vue') return parseVue(content);
     return parseTs(content, type, /\.(tsx|jsx)$/i.test(rel));
 }
 
@@ -1066,12 +1110,17 @@ function validParsedData(data, type) {
         && (!Array.isArray(e.members) || e.members.every(mm => mm && typeof mm.name === 'string'
             && typeof mm.kind === 'string' && Number.isInteger(mm.line) && mm.line > 0 && validRange(mm)));
     if (!data.entities.every(validEntity)) return false;
-    if (!data.specifiers.every(s => type === 'ts' || type === 'js'
+    const isCode = type === 'ts' || type === 'js' || type === 'vue';
+    if (!data.specifiers.every(s => isCode
         ? s && typeof s.m === 'string' && Number.isInteger(s.line) && s.line > 0
         : typeof s === 'string')) return false;
     // jsxUsages обязателен в parsed data ts/js — без него кэш устарел (v9) и не отдаёт индекс
-    if ((type === 'ts' || type === 'js') && !(Array.isArray(data.jsxUsages)
+    if (isCode && !(Array.isArray(data.jsxUsages)
         && data.jsxUsages.every(u => u && typeof u.name === 'string' && Number.isInteger(u.line) && u.line > 0))) return false;
+    // tagUsages обязателен в parsed data vue — старый кэш без него перепарсивается (v12)
+    if (type === 'vue' && !(Array.isArray(data.tagUsages)
+        && data.tagUsages.every(u => u && typeof u.name === 'string' && typeof u.tag === 'string'
+            && Number.isInteger(u.line) && u.line > 0))) return false;
     if (has(data, 'fileRefs') && (!Array.isArray(data.fileRefs) || !data.fileRefs.every(ref => typeof ref === 'string'))) return false;
     if (has(data, 'templateUrl') && typeof data.templateUrl !== 'string') return false;
     return type !== 'html' || (Array.isArray(data.fileRefs) && data.usages
@@ -1129,12 +1178,12 @@ function buildGraph(files, inputs = graphInputs()) {
             if (r && r.file) {
                 const id = idByAbs.get(r.file);
                 n.imports.push(id);
-                if (isObj && (type === 'ts' || type === 'js'))
+                if (isObj && (type === 'ts' || type === 'js' || type === 'vue'))
                     (n.importPairs = n.importPairs || []).push([id, spec.line]);
             } else if (r && r.external) {
                 n.external.push(r.external);
                 externals.add(r.external);
-            } else if ((type === 'ts' || type === 'js')
+            } else if ((type === 'ts' || type === 'js' || type === 'vue')
                 || (type === 'style' && !/^(https?:|data:|sass:|\/\/)/i.test(s.trim()))) {
                 n.unresolved.push(s);
             }
@@ -1191,6 +1240,12 @@ function buildGraph(files, inputs = graphInputs()) {
     for (const n of nodes)
         for (const u of n.jsxUsages || [])
             put(jsxByName, u.name, {fileId: n.id, line: u.line});
+    // 2c. Теги Vue-компонентов в шаблонах SFC (op=component): foldName(tag) → [{fileId, line, tag}].
+    // Служебный индекс: в graph-deps.json не выводится, узлы очищаются ниже.
+    const tagsByName = new Map();
+    for (const n of nodes)
+        for (const u of n.tagUsages || [])
+            put(tagsByName, u.name, {fileId: n.id, line: u.line, tag: u.tag});
 
     // 3. Использование в шаблонах (html и inline-template): шаблон → компонент/директива/пайп
     for (const n of nodes) {
@@ -1220,9 +1275,9 @@ function buildGraph(files, inputs = graphInputs()) {
             for (const [id, ln] of n.importPairs)
                 if (!(id in n.importLines) || ln < n.importLines[id]) n.importLines[id] = ln;
         }
-        for (const k of ['specifiers', 'fileRefs', 'templateUrl', 'usages', 'importPairs', 'jsxUsages']) delete n[k];
+        for (const k of ['specifiers', 'fileRefs', 'templateUrl', 'usages', 'importPairs', 'jsxUsages', 'tagUsages']) delete n[k];
         const type = fileType(n.path);
-        n.kind = type === 'html' ? 'template' : type === 'style' ? 'style' : nodeKind(n);
+        n.kind = type === 'html' ? 'template' : type === 'style' ? 'style' : type === 'vue' ? 'sfc' : nodeKind(n);
         byKind[n.kind] = (byKind[n.kind] || 0) + 1;
     }
 
@@ -1255,8 +1310,9 @@ function buildGraph(files, inputs = graphInputs()) {
     } catch (e) {
         graph.cacheIssue = 'cache-write-failed';
     }
-    // jsxByName — только в памяти: после сериализации (в graph-deps.json не выводится)
+    // jsxByName и tagsByName — только в памяти: после сериализации (в graph-deps.json не выводятся)
     graph.jsxByName = jsxByName;
+    graph.tagsByName = tagsByName;
     return {graph, reparsed, ms: Date.now() - t0};
 }
 
@@ -1717,6 +1773,7 @@ function opInfo(g, p) {
     const KEY_DEPS = ['@angular/core', '@angular/cli', '@angular/material', '@angular/cdk', 'typescript', 'rxjs', 'zone.js',
         '@ngrx/store', '@ngrx/effects', '@ngrx/component-store', 'jest', 'karma', 'cypress', 'playwright', 'eslint', 'prettier',
         'react', 'react-dom', 'next',
+        'vue', 'vue-router', 'pinia', 'vuex', 'nuxt',
         '@nestjs/core', '@nestjs/common', 'express', 'fastify', 'koa', '@hapi/hapi'];
     const key = {};
     for (const k of KEY_DEPS) if (deps[k]) key[k] = deps[k];
@@ -1732,7 +1789,7 @@ function opInfo(g, p) {
     if (!tc) warnings.push('tsconfig.json не найден или не разобран');
     const paths = tc && tc.paths ? Object.keys(tc.paths).slice(0, 10) : [];
     const aj = ['angular.json', '.angular.json'].some((f) => fs.existsSync(path.join(cwd, f)));
-    // Тип проекта: angular | react | nest | node | ts — от него зависит, какой набор правил скилла применяет агент.
+    // Тип проекта: angular | react | vue | nest | node | ts — от него зависит, какой набор правил скилла применяет агент.
     const hasDep = (k) => !!deps[k];
     const serverDep = ['express', 'fastify', 'koa', '@hapi/hapi'].find(hasDep) || null;
     // react-пакет ищем во всех 4 секциях package.json (как isReact в lib/files.js); react-dom/next сами тип не задают.
@@ -1742,16 +1799,30 @@ function opInfo(g, p) {
         : null;
     const reactMajor = reactSpec ? parseReactMajor(reactSpec) : null;
     const reactDetected = !!reactSpec && (reactMajor === null || reactMajor >= 16);
+    // vue-пакет ищем в тех же 4 секциях package.json; версия на тип не влияет (Vue 2 и 3 — одинаковые SFC и теги).
+    const vueSpec = pkg
+        ? ['dependencies', 'devDependencies', 'peerDependencies', 'optionalDependencies']
+            .map((k) => pkg[k] && pkg[k].vue).find(Boolean) || null
+        : null;
+    const vueMajor = vueSpec ? parseReactMajor(vueSpec) : null;
+    const vueDetected = !!vueSpec;
     const projectType = (aj || hasDep('@angular/core')) ? 'angular'
         : reactDetected ? 'react'
-            : Object.keys(deps).some((k) => k.startsWith('@nestjs/')) ? 'nest'
-                : serverDep ? 'node' : 'ts';
+            : vueDetected ? 'vue'
+                : Object.keys(deps).some((k) => k.startsWith('@nestjs/')) ? 'nest'
+                    : serverDep ? 'node' : 'ts';
     if (projectType === 'angular' && !aj)
         warnings.push('angular.json не найден: @angular/core есть в зависимостях, но CLI-конфига нет (workspace-пакет?)');
     if (reactSpec && reactMajor !== null && reactMajor < 16)
         warnings.push('react ' + reactSpec + ': поддерживается react >= 16, projectType=react не устанавливается');
     if (reactSpec && reactMajor === null)
         warnings.push('версия react (' + reactSpec + ') не распознана — projectType=react установлен по присутствию пакета');
+    if (vueSpec && vueMajor !== null && vueMajor < 3)
+        warnings.push('vue ' + vueSpec + ': это Vue 2 — профиль references/vue.md описывает Vue 3');
+    if (vueSpec && vueMajor === null)
+        warnings.push('версия vue (' + vueSpec + ') не распознана — projectType=vue установлен по присутствию пакета');
+    if (reactDetected && vueDetected)
+        warnings.push('обнаружены react и vue — projectType=react (приоритет); для Vue-пакетов вызывайте info в их каталоге');
     let gi = '';
     try {
         gi = fs.readFileSync(path.join(cwd, '.gitignore'), 'utf8');
@@ -1846,34 +1917,53 @@ function opSelector(g, p) {
     };
 }
 
+// Файл SFC — определение компонента: имя файла или каталог при index.vue (UserCard.vue,
+// user-card.vue, UserCard/index.vue). Сравнение свёрнутое: регистр и дефисы не важны.
+function sfcMatches(rel, key) {
+    const lower = rel.toLowerCase();
+    const base = path.posix.basename(lower, '.vue');
+    if (foldName(base) === key) return true;
+    return base === 'index' && foldName(path.posix.basename(path.posix.dirname(lower))) === key;
+}
+
 /**
- * op=component: где определён React-компонент (definedIn — общий индекс символов, как в
- * op=symbol) и где использован в JSX (usedIn — открывающие теги <Имя>, собранные по маске
- * кода). Имя точное, без fuzzy. Гейт React — как у opSelector: без react >= 16 команда
- * неприменима; в batch элемент получает ошибку вместо кода выхода всего процесса.
+ * op=component: где определён React/Vue-компонент (definedIn — общий индекс символов и SFC
+ * по имени файла) и где использован в JSX или в шаблонах SFC (usedIn — открывающие теги
+ * <Имя> в JSX и теги компонентов в <template>, свёрнутые по foldName). Гейт React или Vue —
+ * как у opSelector: без react >= 16 и без vue команда неприменима; в batch элемент получает
+ * ошибку вместо кода выхода всего процесса.
  */
 function opComponent(g, p) {
-    if (!isReact(cwd)) throw new OpError(REACT_ERROR);
+    if (!isReact(cwd) && !isVue(cwd)) throw new OpError(REACT_ERROR);
     if (!p.name) throw new OpError('Укажите payload.name');
     const name = String(p.name);
-    // Граф, загруженный из graph-deps.json без перестройки, не содержит служебного
-    // jsxByName — достраиваем один раз на месте: изменённые файлы перепарсятся,
-    // остальные придут из parse-кэша.
-    if (!g.jsxByName) g.jsxByName = buildGraph(null).graph.jsxByName;
+    // Граф, загруженный из graph-deps.json без перестройки, не содержит служебных индексов —
+    // достраиваем один раз на месте: изменённые файлы перепарсятся, остальные придут из parse-кэша.
+    if (!g.jsxByName || !g.tagsByName) {
+        const fresh = buildGraph(null).graph;
+        g.jsxByName = fresh.jsxByName;
+        g.tagsByName = fresh.tagsByName;
+    }
     const byId = (id) => g.files[id - 1];
     const ids = has(g.symbols, name) ? [...new Set(g.symbols[name])] : [];
-    const definedIn = ids.map((id) => {
-        const f = byId(id);
-        const e = f.entities.find((x) => x.name === name);
-        return {
-            file: f.path, kind: e ? e.kind : f.kind,
-            ...(e && e.line ? {line: e.line} : {}),
-            ...rangeOf(e)
-        };
-    });
-    const usedIn = (g.jsxByName.get(name) || [])
-        .map((u) => ({file: byId(u.fileId).path, line: u.line}))
-        .sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line);
+    const key = foldName(name.replace(/\.vue$/i, '')); // UserCard | user-card | UserCard.vue → usercard
+    const definedIn = [
+        ...g.files.filter((f) => f.kind === 'sfc' && sfcMatches(f.path, key))
+            .map((f) => ({file: f.path, kind: 'sfc', line: 1, startLine: 1, endLine: f.loc})),
+        ...ids.map((id) => {
+            const f = byId(id);
+            const e = f.entities.find((x) => x.name === name);
+            return {
+                file: f.path, kind: e ? e.kind : f.kind,
+                ...(e && e.line ? {line: e.line} : {}),
+                ...rangeOf(e)
+            };
+        })
+    ].sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : 0);
+    const usedIn = [
+        ...(g.jsxByName.get(name) || []).map((u) => ({file: byId(u.fileId).path, line: u.line})),
+        ...(g.tagsByName.get(key) || []).map((u) => ({file: byId(u.fileId).path, line: u.line, tag: u.tag}))
+    ].sort((a, b) => a.file < b.file ? -1 : a.file > b.file ? 1 : a.line - b.line);
     return {
         name,
         found: definedIn.length > 0 || usedIn.length > 0,
@@ -2230,8 +2320,8 @@ if (op === 'selector' && !isAngular(cwd)) {
     process.exit(1);
 }
 
-// component гейтится по React до построения графа — по образцу гейта selector по Angular
-if (op === 'component' && !isReact(cwd)) {
+// component гейтится по React или Vue до построения графа — по образцу гейта selector по Angular
+if (op === 'component' && !isReact(cwd) && !isVue(cwd)) {
     console.log(REACT_ERROR);
     process.exit(1);
 }
@@ -2278,6 +2368,10 @@ if (op === 'selftest') {
     chk('search: совпадение в .ts', !!s1.matches && s1.matches.some((m) => m.file.includes('profile.component.ts')), s1.error || JSON.stringify(s1));
     const s2 = json('code-searcher.js', ['query=app-profile', 'ext=.html', 'files=1']);
     chk('search: ext=.html + files=1', s2.files && s2.files.some((f) => f.file.includes('app.component.html')), s2.error || JSON.stringify(s2));
+    // задача 1: vue — .vue в дефолтном списке search
+    w('src/app/card.vue', '<template><div>vue-default-ext-needle</div></template>\n');
+    const s3 = json('code-searcher.js', ['query=vue-default-ext-needle']);
+    chk('search: .vue в дефолтном списке расширений', s3.matches && s3.matches.some((m) => m.file.endsWith('card.vue')), s3.error || JSON.stringify(s3));
 
     // graph-tool
     const g1 = json('graph-tool.js', ['op=symbol', 'name=UserService']);
@@ -2296,6 +2390,13 @@ if (op === 'selftest') {
     // symbol-index (outline)
     const o1 = json('symbol-index.js', ['file=src/app/services/user.service.ts']);
     chk('outline: методы класса', o1.outline && o1.outline.includes('save') && o1.count >= 2, o1.error || JSON.stringify(o1));
+    // задача 4: vue — outline SFC
+    w('src/app/panel.vue', '<script setup lang="ts">\nimport {ref} from \'vue\';\nconst open = ref(false);\nfunction toggle() {\n    open.value = !open.value;\n}\n</script>\n<template>\n  <div>{{ open }}</div>\n</template>\n');
+    const o2 = json('symbol-index.js', ['file=src/app/panel.vue']);
+    chk('outline: .vue — блоки SFC и объявления скрипта', o2.lang === 'ts' && !!o2.outline
+        && o2.outline.includes('[script]') && o2.outline.includes('[template]')
+        && o2.outline.includes('[function] toggle') && o2.outline.includes('[const] open'),
+        o2.error || JSON.stringify(o2));
 
     // sig-reader
     const q1 = run('sig-reader.js', ['name=fake-lib#Widget', 'member=render']);
@@ -2311,6 +2412,13 @@ if (op === 'selftest') {
     const e2 = json('edit-symbol.js', ['file=src/app/services/user.service.ts', 'symbol=UserService.save', 'body=return 2;', 'dry=false']);
     const after = fs.readFileSync(svc, 'utf8');
     chk('edit_symbol: запись только тела', e2.ok === true && e2.written === true && after.includes('return 2;') && after.includes('save(id: number)'), JSON.stringify(e2));
+
+    // задача 5: vue — edit_symbol в script-блоке SFC
+    w('src/app/counter.vue', '<script setup lang="ts">\nfunction bump(): void {\n    let n = 0;\n}\n</script>\n<template>\n  <button @click="bump">{{ n }}</button>\n</template>\n');
+    const ev1 = json('edit-symbol.js', ['file=src/app/counter.vue', 'symbol=bump', 'body=n += 1;', 'dry=false']);
+    const evAfter = fs.readFileSync(path.join(dir, 'src/app/counter.vue'), 'utf8');
+    chk('edit_symbol: замена тела в script-блоке .vue, шаблон на месте', ev1.ok === true && evAfter.includes('n += 1;')
+        && evAfter.includes('<template>') && !evAfter.includes('let n = 0;'), JSON.stringify(ev1));
 
     // scaffold-helper: без локального ng — вежливый отказ, не падение
     const sf = run('scaffold-helper.js', ['type=component', 'name=x']);
@@ -2349,6 +2457,19 @@ if (op === 'selftest') {
     fs.writeFileSync(path.join(dir2, 'package.json'), '{"name":"selftest-app","dependencies":{"react":"15.6"}}');
     const i6 = info2();
     chk('info: react 15.6 → projectType=ts и warning', i6.projectType === 'ts' && (i6.warnings || []).some((w) => w.includes('react >= 16')), JSON.stringify(i6).slice(0, 160));
+    // задача 2: vue projectType и keyDeps
+    fs.writeFileSync(path.join(dir2, 'package.json'), '{"name":"selftest-app","dependencies":{"vue":"^3.5.0","pinia":"^2.1.0"}}');
+    const i7 = info2();
+    chk('info: vue ^3.5 + pinia → projectType=vue и keyDeps.vue', i7.projectType === 'vue' && i7.keyDeps && i7.keyDeps.vue === '^3.5.0', JSON.stringify(i7).slice(0, 160));
+    fs.writeFileSync(path.join(dir2, 'package.json'), '{"name":"selftest-app","dependencies":{"vue":"2.6.14"}}');
+    const i8 = info2();
+    chk('info: vue 2.6.14 → projectType=vue и warning про Vue 2', i8.projectType === 'vue' && (i8.warnings || []).some((w) => w.includes('Vue 2')), JSON.stringify(i8).slice(0, 160));
+    fs.writeFileSync(path.join(dir2, 'package.json'), '{"name":"selftest-app","dependencies":{"vue":"latest"}}');
+    const i9 = info2();
+    chk('info: vue latest → projectType=vue и warning про версию', i9.projectType === 'vue' && (i9.warnings || []).some((w) => w.includes('не распознана')), JSON.stringify(i9).slice(0, 160));
+    fs.writeFileSync(path.join(dir2, 'package.json'), '{"name":"selftest-app","dependencies":{"react":"^18.0.0","vue":"^3.5.0"}}');
+    const i10 = info2();
+    chk('info: react + vue → projectType=react и warning про vue', i10.projectType === 'react' && (i10.warnings || []).some((w) => w.includes('vue')), JSON.stringify(i10).slice(0, 160));
     fs.rmSync(dir2, {recursive: true, force: true});
 
     // задача 3: react op=component — definedIn и использования JSX-компонентов (мини-проект dir3)
@@ -2380,8 +2501,80 @@ if (op === 'selftest') {
     chk('component: jsx-индекс служебный — не попадает в graph-deps.json', !dumped3.includes('jsxUsages') && !dumped3.includes('jsxByName'), 'jsx-поля в сериализации');
     fs.writeFileSync(path.join(dir3, 'package.json'), '{"name":"selftest-react","dependencies":{"fake-lib":"^1.0.0"}}');
     const c2 = run3(['op=component', 'name=UserCard']);
-    chk('component: без react-зависимости — REACT_ERROR до построения графа', c2.startsWith('React не найден'), c2.slice(0, 200));
+    chk('component: без react-зависимости — REACT_ERROR до построения графа', c2.startsWith('React или Vue не найден'), c2.slice(0, 200));
     fs.rmSync(dir3, {recursive: true, force: true});
+
+    // задача 3: vue — SFC в графе и op=component
+    const dir4 = fs.mkdtempSync(path.join(os.tmpdir(), 'te-ts-vue-'));
+    const w4 = (rel, text) => {
+        fs.mkdirSync(path.dirname(path.join(dir4, rel)), {recursive: true});
+        fs.writeFileSync(path.join(dir4, rel), text);
+    };
+    w4('package.json', '{"name":"selftest-vue","dependencies":{"vue":"^3.5.13"}}');
+    w4('src/main.ts', "import App from './App.vue';\nconsole.log(App);\n");
+    w4('src/components/UserCard.vue', [
+        '<script setup lang="ts">',
+        "import {ref} from 'vue';",
+        'defineProps<{ title: number }>();',
+        "const label = ref('x');",
+        '</script>',
+        '<template>',
+        '  <button>{{ label }}</button>',
+        '</template>'
+    ].join('\n') + '\n');
+    w4('src/App.vue', [
+        '<script setup lang="ts">',
+        "import UserCard from './components/UserCard.vue';",
+        "import {ref} from 'vue';",
+        'const count = ref(0);',
+        'function increment(): void {',
+        '    count.value++;',
+        '}',
+        '</script>',
+        '',
+        '<template>',
+        '  <!-- <UserCard /> закомментирован -->',
+        '  <UserCard :title="count" />',
+        '  <user-card />',
+        '  <template v-if="count > 0">',
+        '    <UserCard/>',
+        '  </template>',
+        '</template>',
+        '',
+        '<style scoped>',
+        '.app { color: red; }',
+        '</style>'
+    ].join('\n') + '\n');
+    const run4 = (argv) => {
+        try {
+            return cp.execFileSync(process.execPath, [path.join(__dirname, 'graph-tool.js'), ...argv], {cwd: dir4, encoding: 'utf8'});
+        } catch (e) {
+            return String(e.stdout || '');
+        }
+    };
+    const v1 = JSON.parse(run4(['op=component', 'name=UserCard']));
+    chk('component: SFC-определение и три тега в шаблоне', v1.found === true && v1.definedIn.length === 1
+        && v1.definedIn[0].file.endsWith('UserCard.vue') && v1.definedIn[0].kind === 'sfc'
+        && v1.usedTotal === 3 && v1.usedIn.map((u) => u.line).join(',') === '12,13,15'
+        && v1.usedIn.every((u) => typeof u.tag === 'string' && u.tag.length > 0),
+        JSON.stringify(v1).slice(0, 200));
+    const v2 = JSON.parse(run4(['op=component', 'name=user-card']));
+    chk('component: user-card — тот же компонент и usedTotal', v2.found === true && v2.usedTotal === 3
+        && v2.definedIn.length === 1 && v2.definedIn[0].file.endsWith('UserCard.vue'),
+        JSON.stringify(v2).slice(0, 200));
+    const v3 = JSON.parse(run4(['op=rdeps', 'file=src/components/UserCard.vue']));
+    chk('rdeps: SFC-компонент импортируется из App.vue', (v3.importedBy || []).some((x) => x.file === 'src/App.vue')
+        && v3.completeness && v3.completeness.complete === true, JSON.stringify(v3).slice(0, 200));
+    const v4 = JSON.parse(run4(['op=node', 'file=src/App.vue']));
+    chk('node: SFC — вид sfc и импорт компонента', v4.kind === 'sfc'
+        && (v4.imports || []).some((x) => x.file === 'src/components/UserCard.vue'), JSON.stringify(v4).slice(0, 200));
+    const v5 = JSON.parse(run4(['op=component', 'name=UserCard']));
+    chk('component: повторный вызов по кэшу графа — тот же usedIn', v5.found === true && v5.usedTotal === 3
+        && JSON.stringify(v5.usedIn) === JSON.stringify(v1.usedIn), JSON.stringify(v5).slice(0, 200));
+    const dumped4 = fs.readFileSync(path.join(dir4, 'graph-deps.json'), 'utf8');
+    chk('component: теги шаблонов служебные — не попадают в graph-deps.json',
+        !dumped4.includes('tagUsages') && !dumped4.includes('tagsByName'), 'tag-поля в сериализации');
+    fs.rmSync(dir4, {recursive: true, force: true});
 
     fs.rmSync(dir, {recursive: true, force: true});
     console.log(bad.length ? '\nпровалено: ' + bad.join(', ') : '\nвсе проверки пройдены (' + total + ')');
