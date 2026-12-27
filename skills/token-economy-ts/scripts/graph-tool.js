@@ -2390,6 +2390,13 @@ if (op === 'selftest') {
     // symbol-index (outline)
     const o1 = json('symbol-index.js', ['file=src/app/services/user.service.ts']);
     chk('outline: методы класса', o1.outline && o1.outline.includes('save') && o1.count >= 2, o1.error || JSON.stringify(o1));
+    // задача 4: vue — outline SFC
+    w('src/app/panel.vue', '<script setup lang="ts">\nimport {ref} from \'vue\';\nconst open = ref(false);\nfunction toggle() {\n    open.value = !open.value;\n}\n</script>\n<template>\n  <div>{{ open }}</div>\n</template>\n');
+    const o2 = json('symbol-index.js', ['file=src/app/panel.vue']);
+    chk('outline: .vue — блоки SFC и объявления скрипта', o2.lang === 'ts' && !!o2.outline
+        && o2.outline.includes('[script]') && o2.outline.includes('[template]')
+        && o2.outline.includes('[function] toggle') && o2.outline.includes('[const] open'),
+        o2.error || JSON.stringify(o2));
 
     // sig-reader
     const q1 = run('sig-reader.js', ['name=fake-lib#Widget', 'member=render']);
