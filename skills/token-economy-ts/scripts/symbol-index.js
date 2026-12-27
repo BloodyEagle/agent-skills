@@ -1,7 +1,8 @@
 const fs = require('fs');
 const path = require('path');
 const {SOURCE_EXT} = require('./lib/files');
-const {parseSymbols} = require('./lib/symbols');
+const {parseSymbols, sourceCodeMask} = require('./lib/symbols');
+const {parseSfc} = require('./lib/sfc');
 const {readRequestsFile} = require('./lib/requests-file');
 
 let args = {};
@@ -29,6 +30,90 @@ if (!Object.keys(args).length && process.stdin.isTTY !== true) {
 
 const cwd = process.cwd();
 
+const VUE_DECL = /^(const|let|var)\s+([$_\p{ID_Start}][$\u200C\u200D\p{ID_Continue}]*)/u;
+const VUE_MACRO = /^(defineProps|defineEmits|defineExpose|defineOptions|defineSlots)\b/;
+
+function formatSymbolLine(symbol, compact) {
+    return compact
+        ? (symbol.endLine != null ? `L${symbol.line}-${symbol.endLine}` : `L${symbol.line}`) + ` [${symbol.kind}] ${symbol.name}`
+        : `  L${String(symbol.line).padStart(4)}  [${symbol.kind}] ${symbol.name}`;
+}
+
+function formatBlockLine(block, compact) {
+    return compact
+        ? `L${block.startLine}-${block.endLine} [${block.type}] ${block.open}`
+        : `  L${String(block.startLine).padStart(4)}  [${block.type}] ${block.open}  L${block.startLine}-${block.endLine}`;
+}
+
+/**
+ * Дополнительные объявления `<script setup>`: верхнеуровневые const/let/var и макросы
+ * defineProps/defineEmits/defineExpose/defineOptions/defineSlots. Строки — по маске кода
+ * проекции скрипта (комментарии и строки не дают ложных объявлений), глубина скобок — от
+ * начала файла. Имена, уже попавшие в parseSymbols (без списка параметров), не дублируются.
+ * @param {object} sfc Результат parseSfc.
+ * @param {{name: string}[]} symbols Объявления parseSymbols(scriptText).
+ * @returns {{kind: string, name: string, line: number}[]} Дополнительные объявления.
+ */
+function vueExtraDeclarations(sfc, symbols) {
+    const extra = [];
+    const seen = new Set(symbols.map(s => s.name.split('(')[0]));
+    const maskLines = sourceCodeMask(sfc.scriptText).split('\n');
+    const inSetup = new Array(maskLines.length + 1).fill(false);
+    for (const block of sfc.blocks) {
+        if (block.type !== 'script' || !Object.prototype.hasOwnProperty.call(block.attrs, 'setup')) continue;
+        for (let line = block.startLine; line <= block.endLine && line <= maskLines.length; line++) inSetup[line] = true;
+    }
+    let depth = 0;
+    for (let i = 0; i < maskLines.length; i++) {
+        const code = maskLines[i];
+        if (inSetup[i + 1] && depth === 0) {
+            const text = code.trim();
+            let m;
+            if ((m = VUE_DECL.exec(text))) {
+                const [, kind, name] = m;
+                if (!seen.has(name)) {
+                    seen.add(name);
+                    extra.push({kind, name, line: i + 1});
+                }
+            } else if ((m = VUE_MACRO.exec(text))) {
+                const name = m[1];
+                if (!seen.has(name)) {
+                    seen.add(name);
+                    extra.push({kind: 'macro', name, line: i + 1});
+                }
+            }
+        }
+        for (const ch of code) {
+            if (ch === '{') depth++;
+            else if (ch === '}' && depth > 0) depth--;
+        }
+    }
+    return extra;
+}
+
+/**
+ * Собирает строки outline для Vue SFC: блоки, объявления скрипта и дополнительные
+ * объявления, по номеру строки; при совпадении строки блок идёт раньше объявлений.
+ * @param {object} sfc Результат parseSfc.
+ * @param {object[]} symbols Результат parseSymbols(scriptText).
+ * @param {boolean} compact Компактный формат строк.
+ * @returns {string[]} Строки outline в порядке вывода.
+ */
+function vueOutlineLines(sfc, symbols, compact) {
+    const entries = [];
+    sfc.blocks.forEach((block, index) => entries.push({
+        line: block.startLine, order: 0, seq: index, text: formatBlockLine(block, compact)
+    }));
+    symbols.forEach((symbol, index) => entries.push({
+        line: symbol.line, order: 1, seq: index, text: formatSymbolLine(symbol, compact)
+    }));
+    vueExtraDeclarations(sfc, symbols).forEach((decl, index) => entries.push({
+        line: decl.line, order: 2, seq: index, text: formatSymbolLine(decl, compact)
+    }));
+    entries.sort((a, b) => a.line - b.line || a.order - b.order || a.seq - b.seq);
+    return entries.map(entry => entry.text);
+}
+
 /**
  * Один outline-запрос: payload либо {error}. Явный batch выполняет несколько файлов
  * одним вызовом без повторной обвязки tool-call.
@@ -41,29 +126,39 @@ function runOutline(params) {
     if (relFile === '..' || relFile.startsWith('..' + path.sep) || path.isAbsolute(relFile))
         return {error: 'Путь вне рабочей директории запрещён: ' + fileArg};
     const sourceExt = process.platform === 'win32' ? path.extname(file).toLowerCase() : path.extname(file);
-    if (!fileArg || !SOURCE_EXT.includes(sourceExt) || !fs.existsSync(file) || !fs.statSync(file).isFile())
+    const vueFile = sourceExt === '.vue';
+    if (!fileArg || (!SOURCE_EXT.includes(sourceExt) && !vueFile) || !fs.existsSync(file) || !fs.statSync(file).isFile())
         return {error: 'Исходный файл не найден: ' + fileArg};
 
     const text = fs.readFileSync(file, 'utf8');
-    const symbols = parseSymbols(text);
     const limit = Math.max(1, Number(params.limit) || 60);
     // compact=1 (opt-in): без декоративного выравнивания; для объявлений с известным концом
     // диапазон L<start>-<end> — полный span объявления (как endLine в graph), поэтому
     // точечное чтение считается как limit = end - start + 1. Legacy-формат не изменён:
     // те же номера, kind, name и порядок.
     const compact = params.compact === true || params.compact === '1' || params.compact === 'true';
-    const outline = symbols.slice(0, limit)
-        .map(s => compact
-            ? (s.endLine != null ? `L${s.line}-${s.endLine}` : `L${s.line}`) + ` [${s.kind}] ${s.name}`
-            : `  L${String(s.line).padStart(4)}  [${s.kind}] ${s.name}`)
-        .join('\n');
+    // Для .vue строки — блоки SFC, объявления скрипта (по проекции scriptText) и
+    // дополнительные объявления <script setup>, общий список по номеру строки; для остальных
+    // расширений формат и ответ побайтно прежние.
+    let entries;
+    let lang;
+    if (vueFile) {
+        const sfc = parseSfc(text);
+        const symbols = parseSymbols(sfc.scriptText);
+        entries = vueOutlineLines(sfc, symbols, compact);
+        lang = sfc.lang;
+    } else {
+        entries = parseSymbols(text).map(s => formatSymbolLine(s, compact));
+    }
+    const outline = entries.slice(0, limit).join('\n');
 
     // Массив symbols в вывод не включаем: он дублирует outline и удваивает расход токенов.
     return {
         file: fileArg,
         lines: text.replace(/\r\n?/g, '\n').split('\n').length,
-        count: symbols.length,
-        ...(symbols.length > limit ? {truncated: true} : {}),
+        count: entries.length,
+        ...(lang !== undefined ? {lang} : {}),
+        ...(entries.length > limit ? {truncated: true} : {}),
         outline: outline || '(объявления не найдены)'
     };
 }
