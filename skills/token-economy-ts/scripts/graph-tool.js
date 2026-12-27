@@ -2413,6 +2413,13 @@ if (op === 'selftest') {
     const after = fs.readFileSync(svc, 'utf8');
     chk('edit_symbol: запись только тела', e2.ok === true && e2.written === true && after.includes('return 2;') && after.includes('save(id: number)'), JSON.stringify(e2));
 
+    // задача 5: vue — edit_symbol в script-блоке SFC
+    w('src/app/counter.vue', '<script setup lang="ts">\nfunction bump(): void {\n    let n = 0;\n}\n</script>\n<template>\n  <button @click="bump">{{ n }}</button>\n</template>\n');
+    const ev1 = json('edit-symbol.js', ['file=src/app/counter.vue', 'symbol=bump', 'body=n += 1;', 'dry=false']);
+    const evAfter = fs.readFileSync(path.join(dir, 'src/app/counter.vue'), 'utf8');
+    chk('edit_symbol: замена тела в script-блоке .vue, шаблон на месте', ev1.ok === true && evAfter.includes('n += 1;')
+        && evAfter.includes('<template>') && !evAfter.includes('let n = 0;'), JSON.stringify(ev1));
+
     // scaffold-helper: без локального ng — вежливый отказ, не падение
     const sf = run('scaffold-helper.js', ['type=component', 'name=x']);
     chk('generate: отказ без Angular CLI', sf.includes('Angular CLI не найден'), sf);
