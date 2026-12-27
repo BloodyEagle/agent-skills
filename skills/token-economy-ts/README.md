@@ -6,7 +6,7 @@ Token-saving skill.
 
 The skill is designed for agent CLIs (ZCode, Kilo Code): the section at the very beginning of SKILL.md bounded by `---` is mandatory — without it the agent will not see the skill.
 
-The scripts run under Node.js and add no new npm dependencies. Supported: `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, ESM and CommonJS; `.vue` SFC files are not indexed. The React gate checks the major of the spec in package.json (≥ 16 or unrecognized); `graph op=component` shows JSX usages regardless of projectType. The Angular gate and projectType detection have differences described in SKILL.md.
+The scripts run under Node.js and add no new npm dependencies. Supported: `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, ESM and CommonJS; Vue SFC (`.vue`) are supported (graph, outline, edit_symbol). The React/Vue gate checks the react major of the spec in package.json (≥ 16 or unrecognized) or the presence of `vue` (any version); `graph op=component` shows JSX and SFC template usages regardless of projectType. The Angular gate and projectType detection have differences described in SKILL.md.
 
 ## File metrics
 
@@ -33,6 +33,13 @@ node --test tests/token-economy-ts/ranges.test.js
 node --test tests/token-economy-ts/angular.test.js
 node --test tests/token-economy-ts/react-detect.test.js
 node --test tests/token-economy-ts/react-component.test.js
+node --test tests/token-economy-ts/sfc.test.js
+node --test tests/token-economy-ts/vue-search.test.js
+node --test tests/token-economy-ts/vue-detect.test.js
+node --test tests/token-economy-ts/vue-graph.test.js
+node --test tests/token-economy-ts/vue-component.test.js
+node --test tests/token-economy-ts/vue-outline.test.js
+node --test tests/token-economy-ts/vue-edit.test.js
 node --test tests/token-economy-ts/ref-corpus.test.js
 node --test tests/token-economy-ts/ref-read.test.js
 node --test tests/token-economy-ts/edit-docs.test.js
@@ -44,7 +51,7 @@ node --test tests/token-economy-ts/codegraph.test.js
 The whole set at once at the end:
 
 ```text
-node --test tests/token-economy-ts/files.test.js tests/token-economy-ts/symbols.test.js tests/token-economy-ts/graph.test.js tests/token-economy-ts/search.test.js tests/token-economy-ts/ranges.test.js tests/token-economy-ts/angular.test.js tests/token-economy-ts/react-detect.test.js tests/token-economy-ts/react-component.test.js tests/token-economy-ts/ref-corpus.test.js tests/token-economy-ts/ref-read.test.js tests/token-economy-ts/edit-docs.test.js tests/token-economy-ts/hotspots.test.js tests/token-economy-ts/metrics.test.js tests/token-economy-ts/codegraph.test.js
+node --test tests/token-economy-ts/files.test.js tests/token-economy-ts/symbols.test.js tests/token-economy-ts/graph.test.js tests/token-economy-ts/search.test.js tests/token-economy-ts/ranges.test.js tests/token-economy-ts/angular.test.js tests/token-economy-ts/react-detect.test.js tests/token-economy-ts/react-component.test.js tests/token-economy-ts/sfc.test.js tests/token-economy-ts/vue-search.test.js tests/token-economy-ts/vue-detect.test.js tests/token-economy-ts/vue-graph.test.js tests/token-economy-ts/vue-component.test.js tests/token-economy-ts/vue-outline.test.js tests/token-economy-ts/vue-edit.test.js tests/token-economy-ts/ref-corpus.test.js tests/token-economy-ts/ref-read.test.js tests/token-economy-ts/edit-docs.test.js tests/token-economy-ts/hotspots.test.js tests/token-economy-ts/metrics.test.js tests/token-economy-ts/codegraph.test.js
 ```
 
 The tests create and delete their own temporary projects; `edit_symbol` in auto mode may load an already installed TypeScript (including one found from the script directory). `npm install` is not needed. The existing suites also cover signatures (`symbols.test.js`), realpath/junction confinement, root exports, missing-dependency fallback, Unicode, Windows case handling, phantoms from comments/templates, JSON completeness and two chains of 6200 files (linear and closed).
@@ -62,7 +69,7 @@ node skills/token-economy-ts/scripts/graph-tool.js op=hotspots top=10
 node skills/token-economy-ts/scripts/graph-tool.js op=hotspots file=src/merge.ts since=90d
 ```
 
-Before the first command read `references/typescript.md`, then run `graph op=info` once in the current project. The project type is detected automatically (`projectType`: `angular` / `react` / `nest` / `node` / `ts` — by angular.json, `@angular/core`, `react` (>= 16), `@nestjs/*`, server packages in package.json). The universal rules are in SKILL.md; after info read `references/angular.md` when `projectType=angular` or `references/react.md` when `projectType=react`. Before `selector`/`generate` read the Angular profile, before `component` — the React profile regardless of the type: the commands have separate gates. Look for component/directive selectors via `selector`, pipes by name and style symbols via `symbol`.
+Before the first command read `references/typescript.md`, then run `graph op=info` once in the current project. The project type is detected automatically (`projectType`: `angular` / `react` / `vue` / `nest` / `node` / `ts` — by angular.json, `@angular/core`, `react` (>= 16), `vue`, `@nestjs/*`, server packages in package.json). The universal rules are in SKILL.md; after info read `references/angular.md` when `projectType=angular`, `references/react.md` when `projectType=react` or `references/vue.md` when `projectType=vue`. Before `selector`/`generate` read the Angular profile, before `component` — the React profile regardless of the type: the commands have separate gates. Look for component/directive selectors via `selector`, pipes by name and style symbols via `symbol`.
 
 `requests_file` in all four CLIs — UTF-8 JSON in a regular file inside cwd by lexical and realpath boundaries; `root=` does not change this boundary. Internal links and a root junction are supported, external/dangling links, directories and traversal are rejected before batch. Concurrent substitution of ancestors is not excluded. `symbol` keeps all overloads and implementations with separate spans/owners; the JSX index of `component` excludes `.ts` while keeping `.tsx/.jsx` and JS. Structural batch errors of `deps/rdeps/path/metrics` keep scope/completeness even when a scope group fails, also with `compact=1`.
 
@@ -73,7 +80,7 @@ Skill scripts:
 | Action | What it does | Savings                                  |
 |---|---|-------------------------------------------|
 | `search` | `code-searcher.js` — matches: file, line, short snippet | does not read the found files in full |
-| `graph` | `graph-tool.js` — where a symbol is defined, who uses a file, link chains, range reading, React components | navigation answers instead of files in context; `read` returns the requested lines |
+| `graph` | `graph-tool.js` — where a symbol is defined, who uses a file, link chains, range reading, React/Vue components | navigation answers instead of files in context; `read` returns the requested lines |
 | `graph op=metrics` | file fan-in/out, dependents, impact, PageRank and percentile | coupling and the area to check without listing all dependent files |
 | `outline` | `symbol-index.js` — a file outline with line numbers | instead of the whole file |
 | `sig` | `sig-reader.js` — library signatures from `node_modules` | without reading `.d.ts` |

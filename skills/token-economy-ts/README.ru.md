@@ -6,7 +6,7 @@
 
 Скилл рассчитан на агентные CLI (ZCode, Kilo Code): секция в самом начале SKILL.md, ограниченная `---`, обязательна — без неё агент не увидит скилл.
 
-Скрипты написаны для запуска через Node.js, без новых npm-зависимостей. Поддерживаются `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, ESM и CommonJS; `.vue` SFC не индексируются. React-гейт проверяет major спецификатора в package.json (≥ 16 либо нераспознанный); `graph op=component` показывает JSX-использования независимо от projectType. Angular-гейт и детект projectType имеют различия, описанные в SKILL.md.
+Скрипты написаны для запуска через Node.js, без новых npm-зависимостей. Поддерживаются `.ts`, `.tsx`, `.js`, `.jsx`, `.mjs`, `.cjs`, ESM и CommonJS; Vue SFC (`.vue`) поддерживаются (граф, outline, edit_symbol). React/Vue-гейт проверяет major спецификатора react в package.json (≥ 16 либо нераспознанный) или наличие `vue` (любая версия); `graph op=component` показывает JSX- и шаблонные использования независимо от projectType. Angular-гейт и детект projectType имеют различия, описанные в SKILL.md.
 
 ## Файловые метрики
 
@@ -33,6 +33,13 @@ node --test tests/token-economy-ts/ranges.test.js
 node --test tests/token-economy-ts/angular.test.js
 node --test tests/token-economy-ts/react-detect.test.js
 node --test tests/token-economy-ts/react-component.test.js
+node --test tests/token-economy-ts/sfc.test.js
+node --test tests/token-economy-ts/vue-search.test.js
+node --test tests/token-economy-ts/vue-detect.test.js
+node --test tests/token-economy-ts/vue-graph.test.js
+node --test tests/token-economy-ts/vue-component.test.js
+node --test tests/token-economy-ts/vue-outline.test.js
+node --test tests/token-economy-ts/vue-edit.test.js
 node --test tests/token-economy-ts/ref-corpus.test.js
 node --test tests/token-economy-ts/ref-read.test.js
 node --test tests/token-economy-ts/edit-docs.test.js
@@ -44,7 +51,7 @@ node --test tests/token-economy-ts/codegraph.test.js
 Весь набор один раз в конце:
 
 ```text
-node --test tests/token-economy-ts/files.test.js tests/token-economy-ts/symbols.test.js tests/token-economy-ts/graph.test.js tests/token-economy-ts/search.test.js tests/token-economy-ts/ranges.test.js tests/token-economy-ts/angular.test.js tests/token-economy-ts/react-detect.test.js tests/token-economy-ts/react-component.test.js tests/token-economy-ts/ref-corpus.test.js tests/token-economy-ts/ref-read.test.js tests/token-economy-ts/edit-docs.test.js tests/token-economy-ts/hotspots.test.js tests/token-economy-ts/metrics.test.js tests/token-economy-ts/codegraph.test.js
+node --test tests/token-economy-ts/files.test.js tests/token-economy-ts/symbols.test.js tests/token-economy-ts/graph.test.js tests/token-economy-ts/search.test.js tests/token-economy-ts/ranges.test.js tests/token-economy-ts/angular.test.js tests/token-economy-ts/react-detect.test.js tests/token-economy-ts/react-component.test.js tests/token-economy-ts/sfc.test.js tests/token-economy-ts/vue-search.test.js tests/token-economy-ts/vue-detect.test.js tests/token-economy-ts/vue-graph.test.js tests/token-economy-ts/vue-component.test.js tests/token-economy-ts/vue-outline.test.js tests/token-economy-ts/vue-edit.test.js tests/token-economy-ts/ref-corpus.test.js tests/token-economy-ts/ref-read.test.js tests/token-economy-ts/edit-docs.test.js tests/token-economy-ts/hotspots.test.js tests/token-economy-ts/metrics.test.js tests/token-economy-ts/codegraph.test.js
 ```
 
 Тесты создают и удаляют собственные временные проекты; `edit_symbol` в режиме auto может загрузить уже установленный TypeScript (в том числе найденный от каталога скрипта). `npm install` не нужен. В существующих suites проверяются также сигнатуры (`symbols.test.js`), realpath/junction confinement, root exports, missing-dependency fallback, Unicode, Windows-регистр, фантомы из комментариев/шаблонов, JSON completeness и две цепочки по 6200 файлов (линейная и замкнутая).
@@ -62,7 +69,7 @@ node skills/token-economy-ts/scripts/graph-tool.js op=hotspots top=10
 node skills/token-economy-ts/scripts/graph-tool.js op=hotspots file=src/merge.ts since=90d
 ```
 
-Перед первой командой прочитай `references/typescript.md`, затем один раз в текущем проекте вызови `graph op=info`. Тип проекта определяется автоматически (`projectType`: `angular` / `react` / `nest` / `node` / `ts` — по angular.json, `@angular/core`, `react` (>= 16), `@nestjs/*`, серверным пакетам в package.json). Универсальные правила — в SKILL.md; после info читай `references/angular.md` при `projectType=angular` или `references/react.md` при `projectType=react`. Перед `selector`/`generate` прочитай Angular-профиль, перед `component` — React-профиль независимо от типа: команды имеют отдельные гейты. Селекторы компонентов/директив ищи через `selector`, пайпы по имени и стилевые символы — через `symbol`.
+Перед первой командой прочитай `references/typescript.md`, затем один раз в текущем проекте вызови `graph op=info`. Тип проекта определяется автоматически (`projectType`: `angular` / `react` / `vue` / `nest` / `node` / `ts` — по angular.json, `@angular/core`, `react` (>= 16), `vue`, `@nestjs/*`, серверным пакетам в package.json). Универсальные правила — в SKILL.md; после info читай `references/angular.md` при `projectType=angular`, `references/react.md` при `projectType=react` или `references/vue.md` при `projectType=vue`. Перед `selector`/`generate` прочитай Angular-профиль, перед `component` — React-профиль независимо от типа: команды имеют отдельные гейты. Селекторы компонентов/директив ищи через `selector`, пайпы по имени и стилевые символы — через `symbol`.
 
 `requests_file` во всех четырёх CLI — UTF-8 JSON в обычном файле внутри cwd по lexical и realpath границам; `root=` эту границу не меняет. Внутренние ссылки и root-junction поддерживаются, внешние/dangling-ссылки, каталоги и traversal отклоняются до batch. Конкурентная подмена предков не исключена. `symbol` сохраняет все перегрузки и реализации с отдельными spans/owners; JSX-index `component` исключает `.ts`, сохраняя `.tsx/.jsx` и JS. Структурные batch-ошибки `deps/rdeps/path/metrics` сохраняют scope/completeness даже при отказе scope-группы и `compact=1`.
 
@@ -73,7 +80,7 @@ node skills/token-economy-ts/scripts/graph-tool.js op=hotspots file=src/merge.ts
 | Действие | Что делает | Экономия                                  |
 |---|---|-------------------------------------------|
 | `search` | `code-searcher.js` — совпадения: файл, строка, короткий сниппет | не читает найденные файлы целиком |
-| `graph` | `graph-tool.js` — где определён символ, кто использует файл, цепочки связей, чтение диапазонов, React-компоненты | навигационные ответы вместо файлов в контексте; `read` отдаёт запрошенные строки |
+| `graph` | `graph-tool.js` — где определён символ, кто использует файл, цепочки связей, чтение диапазонов, React/Vue-компоненты | навигационные ответы вместо файлов в контексте; `read` отдаёт запрошенные строки |
 | `graph op=metrics` | файловые fan-in/out, dependents, impact, PageRank и percentile | связанность и область проверки без выдачи всех зависимых файлов |
 | `outline` | `symbol-index.js` — оглавление файла с номерами строк | вместо файла целиком |
 | `sig` | `sig-reader.js` — сигнатуры библиотек из `node_modules` | без чтения `.d.ts` |

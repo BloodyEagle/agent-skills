@@ -22,7 +22,7 @@
 
 | Стек | Скилл | Правила стека (в каталоге скилла) |
 |---|---|---|
-| TypeScript / JavaScript / Angular / React | token-economy-ts | references/typescript.md + references/angular.md + references/react.md |
+| TypeScript / JavaScript / Angular / React / Vue | token-economy-ts | references/typescript.md + references/angular.md + references/react.md + references/vue.md |
 | PHP / 1С-Битрикс / Laravel / MODX | token-economy-php | references/php.md |
 | Java / Spring Boot | token-economy-java | references/java.md |
 | Python | token-economy-py | references/python.md |
@@ -30,7 +30,7 @@
 
 Правила стека: `<каталог скиллов>/<скилл>/references/<файл>.md` — открой перед первой командой сессии.
 
-- Из правил стека `references/typescript.md` (TypeScript-reference) прочитай до первой команды TS; `references/angular.md` и `references/react.md` (Angular/React-reference) — после определения соответствующего типа (`graph op=info`) либо до профильной операции по её отдельному гейту.
+- Из правил стека `references/typescript.md` (TypeScript-reference) прочитай до первой команды TS; `references/angular.md`, `references/react.md` и `references/vue.md` (Angular/React-reference; для Vue — тот же порядок) — после определения соответствующего типа (`graph op=info`) либо до профильной операции по её отдельному гейту.
 - Штатные инструменты агента — только чтение файла и точечные правки; отступление — с моего разрешения.
 
 ## Выбор источника
