@@ -43,7 +43,7 @@ node skills.js check --dir ~/.zcode/skills
 
 **Документация:** [skills/token-economy-ts/README.ru.md](skills/token-economy-ts/README.ru.md)
 
-Обязательный навык для TypeScript, JavaScript и Angular-проектов: заменяет встроенный поиск и ручное чтение файлов. Поддерживает React, Node.js, Express/Fastify/Koa, NestJS и JS/TS-файлы Vue-проектов, ESM и CommonJS (`require`, `module.exports`); `.vue` SFC не разбираются. Angular-команды применимы только при наличии Angular.
+Обязательный навык для TypeScript, JavaScript и Angular-проектов: заменяет встроенный поиск и ручное чтение файлов. Поддерживает React, Node.js, Express/Fastify/Koa, NestJS и Vue (включая `.vue` SFC), ESM и CommonJS (`require`, `module.exports`). Angular-команды применимы только при наличии Angular.
 
 - `search` — найти текст или регулярку по проекту, с фильтром по расширениям; пакетно — `requests=`/`requests_file=`;
 - `graph symbol` — где объявлен класс, пайп, `$`-переменная или миксин; `graph selector` — только Angular-селектор;
@@ -52,14 +52,14 @@ node skills.js check --dir ~/.zcode/skills
 - `graph op=read` — точное чтение нескольких диапазонов одного файла одним вызовом (вместо серии Read); с версии 1.4.0 также готовый локатор `ref=файл:N-M` или `ref=файл#LN-LM`. Без диапазона `ref=файл` читает только файл меньше 300 строк и в пределах 1 МиБ; Git-refs не читаются;
 - `outline` — оглавление TS/JS-файла, включая JSX: вместо 800 строк — список символов с номерами; `compact=1` даёт диапазоны `L<start>-<end>`, `node` листает оглавление больших файлов;
 - `sig` — сигнатуры функций и методов сторонних библиотек без чтения исходников;
-- `graph op=component` — где объявлен React-компонент и где он применён в JSX (нужен `react` ≥ 16); правила React-проектов — `references/react.md`;
+- `graph op=component` — где объявлен React/Vue-компонент и где он использован — в JSX или шаблонах SFC (нужен `react` ≥ 16 или `vue`); правила React/Vue-проектов — `references/react.md`, `references/vue.md`;
 - `edit_symbol` — замена тела метода или функции по имени, без переписывания файла;
 - `graph hotspots` — git-сигналы «где болит»: коммиты, churn, багфиксы, авторы и процентили p50/p90/p97 по каждому файлу; кэш валидируется по HEAD без запуска git;
 - `generate` — создание сущностей Angular через CLI.
 
 Все читающие команды (`graph`, `search`, `outline`, `sig`) поддерживают пакетный режим: один вызов — много запросов, у `graph` — один проход по графу на группу scope (`metrics` включён, `hotspots` не входит в batch). Компактные выводы: `graph` — `compact=1` в batch (словарь путей) и `format=table` для deps/rdeps, `search` — `format=grouped`/`runs`, `outline` — `compact=1`.
 
-Требуется Node.js. Перед первой командой прочитайте `references/typescript.md`, затем выполните `graph op=info` в корне анализируемого проекта. Профильные `references/angular.md` / `references/react.md` читаются после определения соответствующего типа либо перед профильной операцией по её отдельному гейту. Скрипты в каталоге `scripts/`: `code-searcher.js` (search), `graph-tool.js` (graph), `symbol-index.js` (outline), `sig-reader.js` (sig), `edit-symbol.js` (edit_symbol), `scaffold-helper.js` (generate).
+Требуется Node.js. Перед первой командой прочитайте `references/typescript.md`, затем выполните `graph op=info` в корне анализируемого проекта. Профильные `references/angular.md` / `references/react.md` / `references/vue.md` читаются после определения соответствующего типа либо перед профильной операцией по её отдельному гейту. Скрипты в каталоге `scripts/`: `code-searcher.js` (search), `graph-tool.js` (graph), `symbol-index.js` (outline), `sig-reader.js` (sig), `edit-symbol.js` (edit_symbol), `scaffold-helper.js` (generate).
 
 ### token-economy-py — Python
 

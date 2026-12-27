@@ -43,7 +43,7 @@ No CLI means `not_installed`; no index means `no_index`: use the regular skill w
 
 **Docs:** [skills/token-economy-ts/README.md](skills/token-economy-ts/README.md)
 
-A mandatory skill for TypeScript, JavaScript and Angular projects: it replaces the built-in search and manual file reading. Supports React, Node.js, Express/Fastify/Koa, NestJS and the JS/TS files of Vue projects, ESM and CommonJS (`require`, `module.exports`); `.vue` SFC files are not parsed. Angular commands apply only when Angular is present.
+A mandatory skill for TypeScript, JavaScript and Angular projects: it replaces the built-in search and manual file reading. Supports React, Node.js, Express/Fastify/Koa, NestJS and Vue (including `.vue` SFC), ESM and CommonJS (`require`, `module.exports`). Angular commands apply only when Angular is present.
 
 - `search` — find text or a regex across the project, with an extension filter; batch — `requests=`/`requests_file=`;
 - `graph symbol` — where a class, pipe, `$` variable or mixin is declared; `graph selector` — Angular selectors only;
@@ -52,14 +52,14 @@ A mandatory skill for TypeScript, JavaScript and Angular projects: it replaces t
 - `graph op=read` — reading several ranges of one file in one call (instead of a series of Reads); since 1.4.0 also the ready locator `ref=файл:N-M` or `ref=файл#LN-LM`. Without a range `ref=файл` reads only a file under 300 lines and within 1 MiB; Git refs are not read;
 - `outline` — the outline of a TS/JS file, including JSX: instead of 800 lines — a list of symbols with numbers; `compact=1` gives `L<start>-<end>` ranges, `node` pages through the outline of large files;
 - `sig` — signatures of third-party library functions and methods without reading their sources;
-- `graph op=component` — where a React component is declared and where it is used in JSX (needs `react` ≥ 16); the React project rules — `references/react.md`;
+- `graph op=component` — where a React/Vue component is declared and where it is used — in JSX or SFC templates (needs `react` ≥ 16 or `vue`); the React/Vue project rules — `references/react.md`, `references/vue.md`;
 - `edit_symbol` — replacing a method or function body by name, without rewriting the file;
 - `graph hotspots` — git signals of "where it hurts": commits, churn, bugfixes, authors and p50/p90/p97 percentiles per file; the cache is validated against HEAD without running git;
 - `generate` — creating Angular entities via the CLI.
 
 All read commands (`graph`, `search`, `outline`, `sig`) support batch mode: one call — many requests, and `graph` does one graph pass per scope group (`metrics` included, `hotspots` not in batch). Compact outputs: `graph` — `compact=1` in batch (a path dictionary) and `format=table` for deps/rdeps, `search` — `format=grouped`/`runs`, `outline` — `compact=1`.
 
-Requires Node.js. Before the first command read `references/typescript.md`, then run `graph op=info` in the root of the analyzed project. The profile `references/angular.md` / `references/react.md` are read after the corresponding type is determined or before the profile operation by its separate gate. The scripts in the `scripts/` directory: `code-searcher.js` (search), `graph-tool.js` (graph), `symbol-index.js` (outline), `sig-reader.js` (sig), `edit-symbol.js` (edit_symbol), `scaffold-helper.js` (generate).
+Requires Node.js. Before the first command read `references/typescript.md`, then run `graph op=info` in the root of the analyzed project. The profile `references/angular.md` / `references/react.md` / `references/vue.md` are read after the corresponding type is determined or before the profile operation by its separate gate. The scripts in the `scripts/` directory: `code-searcher.js` (search), `graph-tool.js` (graph), `symbol-index.js` (outline), `sig-reader.js` (sig), `edit-symbol.js` (edit_symbol), `scaffold-helper.js` (generate).
 
 ### token-economy-py — Python
 
