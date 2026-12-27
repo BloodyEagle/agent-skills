@@ -1,6 +1,6 @@
 ---
 name: token-economy-ts
-version: 1.7.5
+version: 1.8.0
 description: 'Навигация и экономный анализ TypeScript/JavaScript-проектов — Angular, React, Node (Express/Fastify/Koa), NestJS, Vue (SFC `.vue`). Звать вместо встроенного поиска (search_files/ripgrep) и перед правкой любого TS/JS-кода: текстовый поиск (search), определения и связи символов (graph symbol/deps/rdeps/path), Angular-селекторы (graph selector), файловые метрики (graph op=metrics), git-хотспоты (graph op=hotspots), использования React/Vue-компонентов (graph op=component), outline крупного файла и блоков Vue SFC, сигнатуры библиотек (sig), edit_symbol и Angular generate. Сначала прочитай references/typescript.md, затем graph op=info; Angular/React/Vue-профили — по типу проекта или перед профильной командой.'
 ---
 
