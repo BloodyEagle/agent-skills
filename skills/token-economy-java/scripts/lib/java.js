@@ -7,7 +7,7 @@ const MODS = new Set(['public', 'protected', 'private', 'static', 'final', 'abst
 const TYPE_KW = new Set(['class', 'interface', 'enum', 'record']);
 const IGNORE_ANN = new Set(['Override', 'SuppressWarnings', 'SafeVarargs', 'FunctionalInterface', 'Nullable', 'NonNull', 'Nonnull', 'Deprecated', 'SuppressFBWarnings']);
 const OPEN = { '(': ')', '[': ']', '{': '}' };
-const PROP_ANN = new Set(['Value', 'ConfigurationProperties', 'ConditionalOnProperty']);
+const PROP_ANN = new Set(['Value', 'ConfigurationProperties', 'ConditionalOnProperty', 'ConfigProperty', 'ConfigMapping', 'IfBuildProperty', 'UnlessBuildProperty']);
 
 const isIdStart = (c) => (c >= 65 && c <= 90) || (c >= 97 && c <= 122) || c === 95 || c === 36 || c >= 128;
 const isIdChar = (c) => isIdStart(c) || (c >= 48 && c <= 57);
@@ -120,7 +120,8 @@ function parseJava(src) {
   const match = matchBrackets(T);
   const isOp = (t, v) => !!t && t.k === 'op' && t.v === v;
   const isId = (t, v) => !!t && t.k === 'id' && (v === undefined || t.v === v);
-  const out = { loc: src.split('\n').length, pkg: '', imports: [], statics: [], wild: [], decls: [], refs: [], hier: [], di: [], props: [], pub: [], snd: [] };
+  const out = { loc: src.split('\n').length, pkg: '', imports: [], statics: [], wild: [], decls: [], refs: [], hier: [], di: [], props: [], pub: [], snd: [],
+    cdi: [], ems: [], pq: [], qann: [] }; // Quarkus: события CDI, каналы, запросы Panache, аннотации с пакетом
   const slice = (a, b) => src.slice(T[a].s, T[b].e);
 
   // ---------- пакет и импорты ----------
@@ -158,6 +159,7 @@ function parseJava(src) {
       if (isOp(t, '@') && isId(T[k + 1]) && T[k + 1].v !== 'interface') {
         const c = chain(k + 1);
         const simple = c.text.split('.').pop();
+        if (c.text.includes('.')) out.qann.push(c.text); // аннотация с пакетом: @jakarta.ws.rs.Path("…") — приравнивается к импорту
         let j = c.next, args = '';
         if (isOp(T[j], '(') && match[j] > j) { args = collapse(src.slice(T[j].e, T[match[j]].s), 300); j = match[j] + 1; }
         if (!IGNORE_ANN.has(simple)) ann.push([simple, args, T[k].l]);
@@ -315,7 +317,7 @@ function parseJava(src) {
         const mem = { n: T[nameIdx].v, k: isCtor ? 'ctor' : 'method', sig, l: startLine, e: T[Math.min(endTok, T.length - 1)].l };
         if (m.ann.length) mem.ann = m.ann.map((x) => [x[0], x[1]]);
         if (m.mods.length) mem.mods = m.mods;
-        if (isCtor || m.ann.length) { mem.ps = ps.map((p) => ({ t: p.t, n: p.n, a: p.a, av: p.av })); }
+        if (isCtor || m.ann.length || ps.some((p) => p.a.length)) { mem.ps = ps.map((p) => ({ t: p.t, n: p.n, a: p.a, av: p.av })); } // аннотации параметров нужны профильным выборкам
         if (!isCtor && nameIdx > k) mem.ret = collapse(slice(k, nameIdx - 1), 100);
         d.mem.push(mem);
         k = Math.min(endTok, T.length - 1) + 1;
@@ -355,7 +357,8 @@ function parseJava(src) {
     const types = [];
     const ctors = d.mem.filter((x) => x.k === 'ctor' && x.ps);
     let ctor = ctors.length === 1 ? ctors[0] : ctors.find((c) => has(['Autowired', 'Inject'], c.ann));
-    const managed = d.ann.some((a) => ['ConfigurationProperties', 'Component', 'Service', 'Configuration', 'Repository', 'Controller', 'RestController'].includes(a[0]));
+    const managed = d.ann.some((a) => ['ConfigurationProperties', 'Component', 'Service', 'Configuration', 'Repository', 'Controller', 'RestController',
+      'ApplicationScoped', 'Singleton', 'RequestScoped', 'SessionScoped', 'Dependent'].includes(a[0])); // запись — бин Spring или CDI, а не DTO
     if (d.k === 'record' && d.comps && managed) types.push(...d.comps.map((p) => p.t)); // запись — бин, а не DTO
     if (ctor) types.push(...ctor.ps.map((p) => p.t));
     for (const mem of d.mem) {
@@ -404,11 +407,23 @@ function parseJava(src) {
       out.props.push([T[k + 1].v, args, t.l]);
     }
     if (t.k === 'id' && (t.v === 'getProperty' || t.v === 'getRequiredProperty') && isOp(T[k + 1], '(') && T[k + 2] && T[k + 2].k === 'str' && isOp(T[k - 1], '.')) out.props.push(['getProperty', '"' + T[k + 2].v + '"', t.l]);
+    // MicroProfile Config: getConfig().getValue("k", …) и getOptionalValue("k", …), в том числе через переменную с именем *config
+    if (t.k === 'id' && (t.v === 'getValue' || t.v === 'getOptionalValue') && isOp(T[k + 1], '(') && T[k + 2] && T[k + 2].k === 'str' && isOp(T[k - 1], '.') &&
+        ((isOp(T[k - 2], ')') && isOp(T[k - 3], '(') && isId(T[k - 4], 'getConfig')) || (isId(T[k - 2]) && /config/i.test(T[k - 2].v)))) out.props.push([t.v, '"' + T[k + 2].v + '"', t.l]);
     // публикация событий и отправка сообщений
     if (t.k === 'id' && t.v === 'publishEvent' && isOp(T[k + 1], '(') && isOp(T[k - 1], '.')) {
       const a = T[k + 2], b = T[k + 3];
       out.pub.push([isId(a, 'new') && isId(b) ? b.v : '?', t.l]);
     }
+    // Quarkus: события CDI (publisher.fire / fireAsync), каналы Reactive Messaging (emitter.send / sendAsync / emit)
+    if (t.k === 'id' && (t.v === 'fire' || t.v === 'fireAsync') && isOp(T[k - 1], '.') && isId(T[k - 2]) && isOp(T[k + 1], '(')) {
+      const a = T[k + 2], b = T[k + 3];
+      out.cdi.push([T[k - 2].v, t.v, isId(a, 'new') && isId(b) ? b.v : '?', t.l]);
+    }
+    if (t.k === 'id' && ['send', 'sendAsync', 'emit'].includes(t.v) && isOp(T[k - 1], '.') && isId(T[k - 2]) && isOp(T[k + 1], '(')) out.ems.push([T[k - 2].v, t.v, t.l]);
+    // Quarkus: запросы Panache — find/list/stream/count/update/delete со строковым первым аргументом; получатель — тип (Pet.find) либо вызов без получателя
+    if (t.k === 'id' && ['find', 'list', 'stream', 'count', 'update', 'delete'].includes(t.v) && isOp(T[k + 1], '(') && T[k + 2] && T[k + 2].k === 'str' &&
+        (isOp(T[k - 1], '.') ? isId(T[k - 2]) && /^[A-Z]/.test(T[k - 2].v) : !isOp(T[k - 2], '.'))) out.pq.push([isOp(T[k - 1], '.') ? T[k - 2].v : '', t.v, T[k + 2].v, t.l]);
     if (t.k === 'id' && /(kafka|rabbit|jms|stream|sqs|sns|amqp)/i.test(t.v) && isOp(T[k + 1], '.') && isId(T[k + 2]) &&
         ['send', 'convertAndSend', 'sendAndReceive', 'convertSendAndReceive', 'publish'].includes(T[k + 2].v) && isOp(T[k + 3], '(')) {
       const open = k + 3;

@@ -9,8 +9,9 @@ const fs = require('fs');
 const path = require('path');
 const { listFiles, readText, safePath, writeAtomic } = require('./fsx');
 const { parseJava } = require('./java');
+const Q = require('./quarkus');
 
-const VERSION = 1; // формат кэша и индекса; при смене разбора увеличить
+const VERSION = 2; // формат кэша и индекса; при смене разбора увеличить (v2: импорты ns, cdi/ems/pq, роли Quarkus)
 const CACHE_DIR = '.jv-cache';
 const KIND_ORDER = ['h', 'i', 'u'];
 
@@ -31,12 +32,25 @@ const javaFiles = (ctx) => listFiles(ctx.root, ['.java']).filter((f) => !/(^|\/)
 
 const SPRING_TEST = new Set(['SpringBootTest', 'WebMvcTest', 'DataJpaTest', 'WebFluxTest', 'JsonTest', 'RestClientTest', 'DataMongoTest', 'JdbcTest', 'TestConfiguration']);
 
+// импорты, по которым профили подтверждают короткие имена аннотаций и строят предупреждения о javax.*
+const FW_IMPORT = /^(?:org\.springframework|io\.quarkus|jakarta|javax|org\.eclipse\.microprofile|io\.smallrye)\./;
+const JAVAX_QUARKUS = /^javax\.(?:ws\.rs|enterprise|transaction|websocket|inject|annotation)(?:\.|$)/;
+
+/** Импорты файла, нужные профилям: фреймворк-пакеты (явные, wildcard и аннотации с пакетом) и «спорные» короткие имена; undefined, если их нет. */
+function nsOf(r) {
+  const keep = (x) => FW_IMPORT.test(x) || Q.WATCH.has(x.split('.').pop());
+  const imp = [...r.imports, ...(r.qann || [])].filter(keep);
+  const wild = (r.wild || []).filter(keep);
+  return imp.length || wild.length ? { imp, wild } : undefined;
+}
+
 /**
  * Роль файла по аннотациям главного типа: controller, service, repository, config, entity, …
+ * Сначала Spring (как прежде), затем профиль Quarkus (JAX-RS-ресурсы, CDI-бины, Panache, ConfigMapping).
  */
-function roleOf(d, p) {
+function roleOf(d, p, ns) {
   const names = d.ann.map((a) => a[0]);
-  if (/(^|\/)src\/test\//.test(p) || names.some((n) => SPRING_TEST.has(n))) return 'test';
+  if (/(^|\/)src\/(?:test|integration-test|integrationTest|native-test)\//.test(p) || names.some((n) => SPRING_TEST.has(n) || Q.TEST_ANN.has(n))) return 'test'; // src/integrationTest — Gradle source set Quarkus
   const has = (...xs) => xs.some((x) => names.includes(x));
   if (has('RestController', 'Controller')) return 'controller';
   if (has('ControllerAdvice', 'RestControllerAdvice')) return 'advice';
@@ -48,7 +62,7 @@ function roleOf(d, p) {
   if (has('FeignClient', 'HttpExchange')) return 'client';
   if (has('Mapper')) return 'mapper';
   if (has('Component')) return 'component';
-  return d.k;
+  return Q.roleOf(d, ns) || d.k;
 }
 
 function buildIndex(ctx) {
@@ -137,15 +151,21 @@ function buildIndex(ctx) {
     for (const imp of r.imports) add(lookupFqn(imp), 'u');
     for (const st of r.statics) add(lookupFqn(st.slice(0, st.lastIndexOf('.'))), 'u');
     const main = r.decls[0];
+    const ns = nsOf(r);
     const node = {
       id: n.id, p: n.p, m: n.m, sz: n.sz, enc: r.enc, loc: r.loc, pkg: r.pkg,
-      kind: main ? roleOf(main, n.p) : 'file', mod: moduleOf(n.p),
+      kind: main ? roleOf(main, n.p, ns) : 'file', mod: moduleOf(n.p),
       decls: r.decls, edges: [...edges.entries()].sort((a, b) => a[0] - b[0])
     };
+    if (ns) node.ns = ns;
     if (r.props.length) node.props = r.props;
     if (r.pub.length) node.pub = r.pub;
     if (r.snd.length) node.snd = r.snd;
+    if (r.cdi.length) node.cdi = r.cdi; // события CDI: publisher.fire/fireAsync
+    if (r.ems.length) node.ems = r.ems; // каналы Reactive Messaging: emitter.send/emit
+    if (r.pq.length) node.pq = r.pq; // запросы Panache
     if (r.imports.some((x) => x.startsWith('javax.persistence') || x.startsWith('javax.servlet') || x.startsWith('javax.validation') || x.startsWith('javax.annotation.Post'))) node.javax = true;
+    if (r.imports.some((x) => JAVAX_QUARKUS.test(x))) node.javaxQ = true; // javax.ws.rs / enterprise / … при Quarkus 3 — устаревшие
     return node;
   });
   const index = { v: VERSION, nodes: out };
@@ -176,4 +196,4 @@ function ensureIndex(ctx) {
   return buildIndex(ctx).index;
 }
 
-module.exports = { makeCtx, ensureIndex, buildIndex, CACHE_DIR, loadJson, javaFiles };
+module.exports = { makeCtx, ensureIndex, buildIndex, CACHE_DIR, loadJson, javaFiles, roleOf, nsOf };
