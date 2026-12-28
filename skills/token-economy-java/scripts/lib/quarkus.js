@@ -302,8 +302,87 @@ function entityDetails(idx, r) {
   return { repos, calls, notes };
 }
 // ==================== слушатели (задача 5) ====================
+// пакет, по которому подтверждается короткое имя Reactive Messaging: @Incoming/@Outgoing/@Channel/Emitter
+const MSG = ['org.eclipse.microprofile.reactive.messaging'];
+
+/** Канал/топик из переданных entries (конфигурация читается на лету, кэша нет): mp.messaging.<dir>.<ch>.connector|.topic. */
+function chanInfo(dir, ch, entries) {
+  const get = (suffix) => {
+    const e = (entries || []).find((x) => x.key === 'mp.messaging.' + dir + '.' + ch + '.' + suffix);
+    return e && e.value ? e.value : null;
+  };
+  return 'канал: ' + (get('connector') || 'не задан') + ', topic ' + (get('topic') || ch + ' (по умолчанию)');
+}
+
+/** Владелец строки внутри типа: `Тип#метод`, если строка в теле метода, иначе `Тип`. */
+function ownerAt(d, line) {
+  if (!d || line < d.l || line > d.e) return d ? d.n : '';
+  for (const m of d.mem) if (m.k === 'method' && line >= m.l && line <= m.e) return d.n + '#' + m.n;
+  return d.n;
+}
+
 /** @returns {Array<{text, p, l}>} */
-function listeners() { return []; }
+function listeners(idx, q, entries) {
+  const rows = [];
+  for (const n of idx.nodes) {
+    const ns = n.ns;
+    for (const d of n.decls) {
+      for (const m of d.mem) {
+        if (m.k !== 'method') continue;
+        // наблюдатели CDI: @Observes/@ObservesAsync на параметре
+        for (const p of m.ps || []) {
+          const obs = (p.a || []).find((a) => a === 'Observes' || a === 'ObservesAsync');
+          if (!obs || !by(ns, obs, PKG.event)) continue;
+          const type = (p.t || '').replace(/<[\s\S]*$/, '').trim();
+          if (!type) continue;
+          let info = '';
+          if (obs === 'ObservesAsync') info = '  (async)';
+          else {
+            const av = (p.av || []).find((x) => x[0] === obs);
+            const during = av ? S.annArg(av[1], 'during') : null;
+            if (during) info = '  (during=' + during.trim().split('.').pop() + ')';
+          }
+          rows.push({ text: '@' + obs + ' ' + type + info + '  → ' + d.n + '#' + m.n, p: n.p, l: m.l });
+        }
+        // каналы Reactive Messaging: @Incoming/@Outgoing на методе (пара → две строки)
+        for (const a of m.ann || []) {
+          const dir = a[0] === 'Incoming' ? 'incoming' : a[0] === 'Outgoing' ? 'outgoing' : null;
+          if (!dir || !by(ns, a[0], MSG)) continue;
+          const arg = S.annArg(a[1], 'value');
+          const ch = arg ? arg.trim().replace(/^"|"$/g, '') : '';
+          if (!ch) continue;
+          rows.push({ text: '@' + a[0] + '("' + ch + '")  ' + chanInfo(dir, ch, entries) + '  → ' + d.n + '#' + m.n, p: n.p, l: m.l });
+        }
+      }
+    }
+    // публикация CDI: publisher.fire/fireAsync — тип из new X, иначе из поля Event<Тип>
+    for (const [recv, meth, newType, line] of n.cdi || []) {
+      const d = n.decls.find((x) => line >= x.l && line <= x.e) || n.decls[0];
+      let type = newType && newType !== '?' ? newType : null;
+      if (!type) {
+        const f = d && d.mem.find((x) => x.k === 'field' && x.n === recv);
+        const em = f && /Event\s*<\s*([\w.]+)/.exec(f.t || '');
+        if (em) type = em[1];
+      }
+      if (!type) continue; // тип не найден — строку не печатаем
+      rows.push({ text: 'Event<' + type + '>.' + meth + '  → ' + ownerAt(d, line), p: n.p, l: line });
+    }
+    // каналы Emitter: поле с @Channel("ch") и типом Emitter<…>/MutinyEmitter<…>
+    for (const [recv, meth, line] of n.ems || []) {
+      const d = n.decls.find((x) => line >= x.l && line <= x.e) || n.decls[0];
+      const f = d && d.mem.find((x) => x.k === 'field' && x.n === recv);
+      const chAnn = f && (f.ann || []).find((x) => x[0] === 'Channel');
+      const tname = f ? String(f.t || '').trim().split('<')[0].split('.').pop().trim() : '';
+      if (!f || !chAnn || (tname !== 'Emitter' && tname !== 'MutinyEmitter') || !by(ns, 'Channel', MSG) || !by(ns, tname, MSG)) continue;
+      const arg = S.annArg(chAnn[1], 'value');
+      const ch = arg ? arg.trim().replace(/^"|"$/g, '') : '';
+      if (!ch) continue;
+      rows.push({ text: 'Emitter("' + ch + '").' + meth + '  ' + chanInfo('outgoing', ch, entries) + '  → ' + ownerAt(d, line), p: n.p, l: line });
+    }
+  }
+  const lq = (q || '').toLowerCase();
+  return lq ? rows.filter((r) => r.text.toLowerCase().includes(lq)) : rows;
+}
 
 // ---------- самопроверка (jv.js op=selftest): чистые функции на встроенных примерах, индекс проекта не нужен ----------
 // группы build/core наполняет задача 1; endpoints/beans/config/entities/listeners — задачи 2–6
@@ -442,6 +521,54 @@ checks.entities = (chk) => {
   chk('quarkus: entityDetails — count() без строкового аргумента запроса не даёт', !det.repos[0].d.mem.some((m) => m.n === 'countAll' && q.has(m.l)), JSON.stringify([...q.entries()]));
   chk('quarkus: entityDetails — пометка поля id от PanacheEntity', det.notes.length === 1 && det.notes[0] === 'id Long  [PK]  (от PanacheEntity — библиотечный класс)', JSON.stringify(det.notes));
   chk('quarkus: entityDetails — активная запись Pet.find из другого файла', det.calls.some((c) => c.startsWith('Pet.find("status = ?1")  → PetService#alive')), JSON.stringify(det.calls));
+};
+
+checks.listeners = (chk) => {
+  const { parseJava } = require('./java');
+  const { nsOf } = require('./index'); // внутри функции: index.js подключает этот модуль на верхнем уровне
+  const src = (imports, body) => 'package demo;\n' + imports.map((x) => 'import ' + x + ';').join('\n') + '\n' + body;
+  const node = (imports, body) => {
+    const r = parseJava(src(imports, body));
+    const n = { p: 'src/main/java/demo/H.java', decls: r.decls, cdi: r.cdi, ems: r.ems };
+    const ns = nsOf(r);
+    if (ns) n.ns = ns;
+    return n;
+  };
+  const ev = ['jakarta.enterprise.event.Event', 'jakarta.enterprise.event.Observes', 'jakarta.enterprise.event.ObservesAsync', 'jakarta.enterprise.event.TransactionPhase', 'io.quarkus.runtime.StartupEvent'];
+  const msg = ['org.eclipse.microprofile.reactive.messaging.Channel', 'org.eclipse.microprofile.reactive.messaging.Emitter', 'org.eclipse.microprofile.reactive.messaging.Incoming', 'org.eclipse.microprofile.reactive.messaging.Outgoing'];
+  const entries = [
+    { key: 'mp.messaging.incoming.pets-in.connector', value: 'smallrye-kafka' },
+    { key: 'mp.messaging.incoming.pets-in.topic', value: 'pets' },
+    { key: 'mp.messaging.outgoing.pets-out.topic', value: 'pets-out' }
+  ];
+  const body = [
+    'public class H {',
+    '    Event<PetCreated> events;',
+    '    @Channel("pets-out") Emitter<String> emitter;',
+    '    @Channel("bad-ch") Foo bad;',
+    '    Foo other;',
+    '    void onStart(@Observes StartupEvent e) {}',
+    '    void onCreated(@Observes(during = TransactionPhase.AFTER_SUCCESS) PetCreated e) {}',
+    '    void onAsync(@ObservesAsync PetCreated e) {}',
+    '    @Incoming("pets-in") void consume(String m) {}',
+    '    @Outgoing("pets-out") String produce() { return ""; }',
+    '    void publish() { events.fire(new PetCreated()); events.fire(pet); other.fire(x); emitter.send("pet"); bad.send("x"); }',
+    '}'
+  ].join('\n');
+  const rows = listeners({ nodes: [node([...ev, ...msg], body)] }, '', entries);
+  const texts = rows.map((r) => r.text);
+  const has = (s) => texts.some((x) => x.includes(s));
+  chk('quarkus: @Observes — тип и during (последний сегмент)', has('@Observes PetCreated  (during=AFTER_SUCCESS)  → H#onCreated'), JSON.stringify(texts));
+  chk('quarkus: @Observes без during', has('@Observes StartupEvent  → H#onStart'));
+  chk('quarkus: @ObservesAsync — (async)', has('@ObservesAsync PetCreated  (async)  → H#onAsync'));
+  chk('quarkus: Event<X>.fire — тип из new и из поля Event<…>', texts.filter((x) => x === 'Event<PetCreated>.fire  → H#publish').length === 2, JSON.stringify(texts));
+  chk('quarkus: публикация без Event-поля не печатается', !has('other.fire'), JSON.stringify(texts));
+  chk('quarkus: @Incoming — канал и топик из entries', has('@Incoming("pets-in")  канал: smallrye-kafka, topic pets  → H#consume'));
+  chk('quarkus: @Outgoing — топик из entries, канал не задан', has('@Outgoing("pets-out")  канал: не задан, topic pets-out  → H#produce'));
+  chk('quarkus: Emitter.send с @Channel и Emitter<…>', has('Emitter("pets-out").send  канал: не задан, topic pets-out  → H#publish'));
+  chk('quarkus: поле не-Emitter с @Channel не печатается', !has('bad-ch'), JSON.stringify(texts));
+  const def = listeners({ nodes: [node([...ev, ...msg], 'public class D { @Outgoing("x-out") String p() { return ""; } }')] }, '', []);
+  chk('quarkus: нет ключа топика — «(ch) (по умолчанию)»', def.some((r) => r.text.includes('topic x-out (по умолчанию)')), JSON.stringify(def.map((r) => r.text)));
 };
 
 module.exports = { PKG, WATCH, TEST_ANN, SCOPE, fromAny, by, roleOf, infoLines, dataLines, endpoints, beans, propUsages, entities, entityDetails, listeners, selftest, checks };
