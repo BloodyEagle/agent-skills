@@ -2,14 +2,14 @@
 
 [Русская версия](README.ru.md)
 
-A skill for the Kilo Code agent: it saves tokens when working with Java 17+ and Spring Boot 3+ projects. Instead of reading dozens of files, the agent calls the `jv.js` script and gets a short answer: where a class is defined, who uses it, which endpoints and beans exist, where a property is set, how a table is structured, which methods a library class has.
+A skill for the Kilo Code agent: it saves tokens when working with Java 17+, Spring Boot 3+ and Quarkus 3+ projects. Instead of reading dozens of files, the agent calls the `jv.js` script and gets a short answer: where a class is defined, who uses it, which endpoints and beans exist, where a property is set, how a table is structured, which methods a library class has.
 
-Rules for the agent and PowerShell command examples — in `SKILL.md`. The index design and detailed limitations — in `references/spring.md`.
+Rules for the agent and PowerShell command examples — in `SKILL.md`. The index design and detailed limitations — in `references/spring.md`; the Quarkus profile — in `references/quarkus.md`.
 
 ## Requirements
 
 - **Node.js 18 or newer.** The code uses only the standard library, tested on Node 22. No npm packages, no network.
-- **Project:** Java 17+, Spring Boot 3+, Maven or Gradle build (Groovy and Kotlin DSL). On Spring Boot 2.x the script works, but `info` will warn that the skill targets Boot 3+ (`jakarta.*`).
+- **Project:** Java 17+, Spring Boot 3+ or Quarkus 3+ (4.x — Java 21+), Maven or Gradle build (Groovy and Kotlin DSL). On Spring Boot 2.x and Quarkus 2.x the script works, but `info` will warn that the skill targets Boot 3+ / Quarkus 3+ (`jakarta.*`).
 - **Git** is optional. With it the file list comes from `git ls-files` (`.gitignore` respected), without it — directory traversal excluding build folders.
 - **No JDK needed.** Only `sig` over the JDK's own classes (`java.*`, `javax.*`) requires `javap`.
 - **For `sig` over libraries** accessible jars are needed, but building the project first is not required: a local Maven (`~/.m2/repository`, `localRepository` from `~/.m2/settings.xml`), Gradle (`GRADLE_USER_HOME` or `~/.gradle`), the project's `lib/` or `jars`/`JV_JARS` all work. Already compiled classes are additionally read from root `target/classes` and `build/classes/java/main`. `sig` downloads nothing.
@@ -34,9 +34,10 @@ Layout:
       README.ru.md            Russian version
       references/java.md      Java stack rules
       references/spring.md    index design, limitations
+      references/quarkus.md   the Quarkus profile
       scripts/
         jv.js                 entry point, all operations
-        lib/                  Java parsing, index, Spring, configuration, jar and class files
+        lib/                  Java parsing, index, Spring, Quarkus, configuration, jar and class files
 
 Check from the root of the analyzed project: `node "<SCRIPTS_DIR>\jv.js" op=info` (`<SCRIPTS_DIR>` — absolute path to the installed skill). It prints the Boot and Java versions, modules, profiles and project composition. Git signals of «where it hurts»: `node "<SCRIPTS_DIR>\jv.js" op=hotspots top=10` (or `file=ПУТЬ` — one file with personal percentile labels).
 
@@ -88,6 +89,7 @@ The index is built automatically; on size/mtime changes only the changed files a
 - **JPA/SQL:** a table without `@Table(name)` is estimated via snake_case, the naming strategy is not evaluated. Fields are read by field annotations, not property access. `table` shows `CREATE TABLE`, separate `ALTER TABLE` excerpts and Liquibase mentions, not the resulting schema after migrations.
 - **Several fields in one declaration** (`int a, b;`): only the first name is recorded.
 - **Library method parameter names** in `sig`: visible only if the library was built with `-parameters`; otherwise only types are shown.
+- **Quarkus:** extensions outside REST/validation/Panache (gRPC, GraphQL, Qute, Vert.x `@Route`), JBang scripts, `@ConfigMapping` deeper than the first level, values from environment variables, `config`, `.env` or the CLI; see `references/quarkus.md`.
 
 ## Notes
 
@@ -111,13 +113,17 @@ node skills/token-economy-java/scripts/jv.js op=selftest
 node --test tests/token-economy-java/metrics.test.js
 node --test tests/token-economy-java/classfile.test.js tests/token-economy-java/jar.test.js tests/token-economy-java/paths.test.js tests/token-economy-java/cache.test.js tests/token-economy-java/config.test.js tests/token-economy-java/integration.test.js
 node --test tests/token-economy-java/hotspots.test.js tests/token-economy-java/codegraph.test.js
+node --test tests/token-economy-java/quarkus-build.test.js
+node --test tests/token-economy-java/quarkus-endpoints.test.js tests/token-economy-java/quarkus-beans.test.js
+node --test tests/token-economy-java/quarkus-entities.test.js tests/token-economy-java/quarkus-listeners.test.js
+node --test tests/token-economy-java/quarkus-config.test.js tests/token-economy-java/quarkus-docs.test.js
 ```
 
 The tests do not run Maven/Gradle, use no network and do not touch real user caches. The YAML format stays a subset, not a full YAML parser; unknown tags and alias/merge computations are not interpreted.
 
 ## CodeGraph nearby
 
-With a project index (`.codegraph/`) and `info` reporting `available=true` and `index=true` in `integrations.codegraph`, structural questions go first to `"<absolute-path-from-integrations.codegraph.executable>" explore "<question>"`: use the returned absolute path, not bare `codegraph`. What CodeGraph lacks stays with the skill: `sig` (class signatures from jars without decompilation), `outline`, exact text `search`, precise ranges via `read`, the project passport via `info`, file edits via `patch`/`create` and the Spring operations (`endpoints`, `beans`, `config`, `entities`, `table`, `listeners`, `impls`). Coordinates for edits are not taken from the explore output; on a miss or error fall back to the regular path once; `codegraph index`/`init` is never run without an explicit request. The full CodeGraph bridge rule is in SKILL.md.
+With a project index (`.codegraph/`) and `info` reporting `available=true` and `index=true` in `integrations.codegraph`, structural questions go first to `"<absolute-path-from-integrations.codegraph.executable>" explore "<question>"`: use the returned absolute path, not bare `codegraph`. What CodeGraph lacks stays with the skill: `sig` (class signatures from jars without decompilation), `outline`, exact text `search`, precise ranges via `read`, the project passport via `info`, file edits via `patch`/`create` and the Spring- and Quarkus-specific operations (`endpoints`, `beans`, `config`, `entities`, `table`, `listeners`, `impls`). Coordinates for edits are not taken from the explore output; on a miss or error fall back to the regular path once; `codegraph index`/`init` is never run without an explicit request. The full CodeGraph bridge rule is in SKILL.md.
 
 `integrations.codegraph` preserves `available`, `cli_version`, `index`, `db_path`, `reason` and adds absolute full-path `executable`, `source` (`path` or `home`) and nullable `hint`. Lookup checks `PATH` first; only if no candidate exists does it check home `.local/bin` (`os.homedir()` in JavaScript, `os.path.expanduser('~')` in Python). Names: `codegraph.cmd`, `codegraph.bat`, `codegraph.exe` on Windows; `codegraph` on POSIX. A broken `PATH` candidate is not masked. Selected `executable`/`source` survive a failed version probe; `hint` is populated only after a successful home probe. Detection only runs `version` with a 2 s timeout: no `index`/`init`, database-content reads or detection cache. No CLI means `reason=not_installed`; no index means `reason=no_index`: use the regular skill workflow, not structural `explore`.
 

@@ -93,7 +93,7 @@ In all modes — `hotspots`: git signals of "where it hurts" (commits, churn, bu
 
 `op=metrics` — file metrics in all four modes; all existing link kinds, user modules and the previous core/vendor/cache filters are kept.
 
-### token-economy-java — Java 17+ / Spring Boot 3+
+### token-economy-java — Java 17+ / Spring Boot 3+ / Quarkus 3+
 
 **Docs:** [skills/token-economy-java/README.md](skills/token-economy-java/README.md)
 
@@ -102,9 +102,9 @@ The `jv.js` script:
 - definition search, class outline, interface implementations;
 - link graph: inheritance, dependency injection, usage;
 - `op=metrics` — file coupling, dependents/impact, PageRank and percentile;
-- HTTP endpoints and beans, configuration with secret masking;
+- HTTP endpoints (Spring MVC and JAX-RS) and beans (Spring and CDI), configuration with secret masking;
 - JPA entities, repositories, a static catalog of tables and migration fragments (not the final DB schema after migrations);
-- event and queue listeners;
+- event and queue listeners (Spring events, CDI observers, Reactive Messaging);
 - signatures of classes from `jar` without decompilation;
 - `hotspots` — git signals of "where it hurts": commits, churn, bugfixes, authors, percentiles.
 
