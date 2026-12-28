@@ -93,7 +93,7 @@ node skills.js check --dir ~/.zcode/skills
 
 `op=metrics` — файловые метрики во всех четырёх режимах; все существующие виды рёбер, пользовательские модули и прежние core/vendor/cache-фильтры сохраняются.
 
-### token-economy-java — Java 17+ / Spring Boot 3+
+### token-economy-java — Java 17+ / Spring Boot 3+ / Quarkus 3+
 
 **Документация:** [skills/token-economy-java/README.ru.md](skills/token-economy-java/README.ru.md)
 
@@ -102,9 +102,9 @@ node skills.js check --dir ~/.zcode/skills
 - поиск определений, оглавление класса, реализации интерфейса;
 - граф связей: наследование, внедрение зависимостей, использование;
 - `op=metrics` — файловая связанность, dependents/impact, PageRank и percentile;
-- HTTP-эндпоинты и бины, конфигурация с маскированием секретов;
+- HTTP-эндпоинты (Spring MVC и JAX-RS) и бины (Spring и CDI), конфигурация с маскированием секретов;
 - JPA-сущности, репозитории, статический каталог таблиц и фрагментов миграций (не итоговая схема базы после применения миграций);
-- слушатели событий и очередей;
+- слушатели событий и очередей (события Spring, наблюдатели CDI, Reactive Messaging);
 - сигнатуры классов из `jar` без декомпиляции;
 - `hotspots` — git-сигналы «где болит»: коммиты, churn, багфиксы, авторы, процентили.
 

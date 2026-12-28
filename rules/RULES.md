@@ -24,13 +24,14 @@
 |---|---|---|
 | TypeScript / JavaScript / Angular / React / Vue | token-economy-ts | references/typescript.md + references/angular.md + references/react.md + references/vue.md |
 | PHP / 1С-Битрикс / Laravel / MODX | token-economy-php | references/php.md |
-| Java / Spring Boot | token-economy-java | references/java.md |
+| Java / Spring Boot / Quarkus | token-economy-java | references/java.md + references/quarkus.md |
 | Python | token-economy-py | references/python.md |
 | Kotlin / Android | token-economy-kt | references/kotlin.md |
 
 Правила стека: `<каталог скиллов>/<скилл>/references/<файл>.md` — открой перед первой командой сессии.
 
 - Из правил стека `references/typescript.md` (TypeScript-reference) прочитай до первой команды TS; `references/angular.md`, `references/react.md` и `references/vue.md` (Angular/React-reference; для Vue — тот же порядок) — после определения соответствующего типа (`graph op=info`) либо до профильной операции по её отдельному гейту.
+- `references/quarkus.md` — после того, как `info` показал `Quarkus: …` (либо до первой профильной операции Quarkus).
 - Штатные инструменты агента — только чтение файла и точечные правки; отступление — с моего разрешения.
 
 ## Выбор источника

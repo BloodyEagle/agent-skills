@@ -2,14 +2,14 @@
 
 [English version](README.md)
 
-Скилл для агента Kilo Code: экономит токены при работе с проектами на Java 17+ и Spring Boot 3+. Вместо чтения десятков файлов агент вызывает скрипт `jv.js` и получает короткий ответ: где определён класс, кто его использует, какие есть эндпоинты и бины, где задано свойство, как устроена таблица, какие методы у класса библиотеки.
+Скилл для агента Kilo Code: экономит токены при работе с проектами на Java 17+, Spring Boot 3+ и Quarkus 3+. Вместо чтения десятков файлов агент вызывает скрипт `jv.js` и получает короткий ответ: где определён класс, кто его использует, какие есть эндпоинты и бины, где задано свойство, как устроена таблица, какие методы у класса библиотеки.
 
-Правила для агента и примеры команд PowerShell — в `SKILL.md`. Устройство индекса и подробные ограничения — в `references/spring.md`.
+Правила для агента и примеры команд PowerShell — в `SKILL.md`. Устройство индекса и подробные ограничения — в `references/spring.md`; профиль Quarkus — в `references/quarkus.md`.
 
 ## Требования
 
 - **Node.js 18 или новее.** Код использует только стандартную библиотеку, проверен на Node 22. Пакеты из npm не нужны, сеть не нужна.
-- **Проект:** Java 17+, Spring Boot 3+, сборка Maven или Gradle (Groovy и Kotlin DSL). Для Spring Boot 2.x скрипт работает, но `info` предупредит, что скилл рассчитан на Boot 3+ (`jakarta.*`).
+- **Проект:** Java 17+, Spring Boot 3+ или Quarkus 3+ (4.x — Java 21+), сборка Maven или Gradle (Groovy и Kotlin DSL). Для Spring Boot 2.x и Quarkus 2.x скрипт работает, но `info` предупредит, что скилл рассчитан на Boot 3+ / Quarkus 3+ (`jakarta.*`).
 - **Git** не обязателен. С ним список файлов берётся из `git ls-files` (учитывается `.gitignore`), без него — обход каталогов с исключением папок сборки.
 - **JDK не нужен.** Только для `sig` по классам самого JDK (`java.*`, `javax.*`) требуется `javap`.
 - **Для `sig` по библиотекам** нужны доступные jar, но предварительная сборка проекта не обязательна: подойдут локальный Maven (`~/.m2/repository`, `localRepository` из `~/.m2/settings.xml`), Gradle (`GRADLE_USER_HOME` или `~/.gradle`), `lib/` корня проекта либо `jars`/`JV_JARS`. Уже скомпилированные классы дополнительно читаются из корневых `target/classes` и `build/classes/java/main`. `sig` ничего не скачивает.
@@ -34,9 +34,10 @@
       README.ru.md            русская версия (этот файл)
       references/java.md      правила стека Java
       references/spring.md    устройство индекса, ограничения
+      references/quarkus.md   профиль Quarkus
       scripts/
         jv.js                 точка входа, все операции
-        lib/                  разбор Java, индекс, Spring, конфигурация, jar и class-файлы
+        lib/                  разбор Java, индекс, Spring, Quarkus, конфигурация, jar и class-файлы
 
 Проверка из корня анализируемого проекта: `node "<SCRIPTS_DIR>\jv.js" op=info` (`<SCRIPTS_DIR>` — абсолютный путь к установленному скиллу). Выводит версии Boot и Java, модули, профили и состав проекта. Git-сигналы «где болит»: `node "<SCRIPTS_DIR>\jv.js" op=hotspots top=10` (или `file=ПУТЬ` — один файл с персональными процентильными метками).
 
@@ -88,6 +89,7 @@ node "<SCRIPTS_DIR>\jv.js" op=metrics top=15
 - **JPA/SQL:** таблица без `@Table(name)` оценивается через snake_case, naming strategy не вычисляется. Поля читаются по field-аннотациям, не property access. `table` показывает `CREATE TABLE`, отдельные выдержки `ALTER TABLE` и упоминания Liquibase, а не итоговую схему после выполнения миграций.
 - **Несколько полей в одном объявлении** (`int a, b;`): записывается только первое имя.
 - **Имена параметров методов библиотек** в `sig`: видны, только если библиотека собрана с `-parameters`; иначе выводятся одни типы.
+- **Quarkus:** расширения вне REST/валидации/Panache (gRPC, GraphQL, Qute, Vert.x `@Route`), JBang-скрипты, `@ConfigMapping` глубже первого уровня, значения из переменных окружения, `config`, `.env` или CLI; подробнее — `references/quarkus.md`.
 
 ## Что учесть
 
@@ -111,13 +113,17 @@ node skills/token-economy-java/scripts/jv.js op=selftest
 node --test tests/token-economy-java/metrics.test.js
 node --test tests/token-economy-java/classfile.test.js tests/token-economy-java/jar.test.js tests/token-economy-java/paths.test.js tests/token-economy-java/cache.test.js tests/token-economy-java/config.test.js tests/token-economy-java/integration.test.js
 node --test tests/token-economy-java/hotspots.test.js tests/token-economy-java/codegraph.test.js
+node --test tests/token-economy-java/quarkus-build.test.js
+node --test tests/token-economy-java/quarkus-endpoints.test.js tests/token-economy-java/quarkus-beans.test.js
+node --test tests/token-economy-java/quarkus-entities.test.js tests/token-economy-java/quarkus-listeners.test.js
+node --test tests/token-economy-java/quarkus-config.test.js tests/token-economy-java/quarkus-docs.test.js
 ```
 
 Тесты не запускают Maven/Gradle, не используют сеть и не изменяют реальные пользовательские кэши. Формат YAML остаётся подмножеством, не полноценным YAML-парсером; неизвестные теги и alias/merge-вычисления не интерпретируются.
 
 ## CodeGraph рядом
 
-При индексе проекта (`.codegraph/`) и `available=true` вместе с `index=true` в `integrations.codegraph` ответа `info` структурные вопросы идут сначала в `"<absolute-path-from-integrations.codegraph.executable>" explore "<question>"`: подставьте возвращённый абсолютный путь, а не вызывайте `codegraph` без пути. Чего у CodeGraph нет, остаётся своим: `sig` (сигнатуры классов из jar без декомпиляции), `outline`, точный поиск текста `search`, точные диапазоны `read`, паспорт проекта `info`, правки и создание файлов `patch`/`create`, а также профильные Spring-операции (`endpoints`, `beans`, `config`, `entities`, `table`, `listeners`, `impls`). Координаты для правки из вывода explore не берутся; пусто или ошибка — один раз уйти в прежний путь; `codegraph index`/`init` без явной просьбы не запускается. Полное правило мостика к CodeGraph — в SKILL.md.
+При индексе проекта (`.codegraph/`) и `available=true` вместе с `index=true` в `integrations.codegraph` ответа `info` структурные вопросы идут сначала в `"<absolute-path-from-integrations.codegraph.executable>" explore "<question>"`: подставьте возвращённый абсолютный путь, а не вызывайте `codegraph` без пути. Чего у CodeGraph нет, остаётся своим: `sig` (сигнатуры классов из jar без декомпиляции), `outline`, точный поиск текста `search`, точные диапазоны `read`, паспорт проекта `info`, правки и создание файлов `patch`/`create`, а также профильные операции Spring и Quarkus (`endpoints`, `beans`, `config`, `entities`, `table`, `listeners`, `impls`). Координаты для правки из вывода explore не берутся; пусто или ошибка — один раз уйти в прежний путь; `codegraph index`/`init` без явной просьбы не запускается. Полное правило мостика к CodeGraph — в SKILL.md.
 
 `integrations.codegraph` сохраняет `available`, `cli_version`, `index`, `db_path`, `reason` и добавляет полный абсолютный `executable`, `source` (`path` или `home`), `hint` (строка или `null`). CLI ищется сначала в `PATH`; только при отсутствии кандидата — в домашнем `.local/bin` (`os.homedir()` в JavaScript, `os.path.expanduser('~')` в Python). Имена: `codegraph.cmd`, `codegraph.bat`, `codegraph.exe` на Windows; `codegraph` на POSIX. Неработающий кандидат в `PATH` не маскируется. Выбранные `executable`/`source` сохраняются при ошибке проверки версии; `hint` заполняется только после успешной домашней проверки. Детект запускает лишь `version` с таймаутом 2 с: без `index`/`init`, чтения содержимого базы и кэша детекта. Нет CLI — `reason=not_installed`; нет индекса — `reason=no_index`: прежний путь скилла, не структурный `explore`.
 
