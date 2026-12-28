@@ -165,8 +165,88 @@ function endpoints(idx, q) {
   return rows.filter((r) => !lq || `${r.http} ${r.path} ${r.cls}#${r.method}`.toLowerCase().includes(lq));
 }
 // ==================== бины (задача 3) ====================
-/** @returns {Array<{text, p, l, inj: string[]}>} */
-function beans() { return []; }
+// контейнерные обёртки внедрения: распаковываются (Event<Created> → Created), сами в inj не попадают
+const INJ_CONTAINER = new Set(['List', 'Instance', 'Iterable', 'Provider', 'Event', 'Emitter', 'Multi', 'Publisher']);
+const NOTE_ANN = ['Named', 'Alternative', 'Priority', 'DefaultBean', 'Identifier', 'Unremovable', 'IfBuildProfile', 'IfBuildProperty'];
+
+/** Типы внедрения: распаковка generics, отбрасывание примитивов (S.TRIVIAL) и контейнерных обёрток. */
+function injTypes(list) {
+  const topSplit = (s) => { // запятые верхнего уровня (вне <…>)
+    const parts = [];
+    let depth = 0, cur = '';
+    for (const ch of String(s)) {
+      if (ch === '<') depth++;
+      else if (ch === '>') depth--;
+      if (ch === ',' && depth === 0) { parts.push(cur); cur = ''; } else cur += ch;
+    }
+    if (cur.trim()) parts.push(cur);
+    return parts;
+  };
+  const out = [];
+  const walk = (t) => {
+    t = String(t == null ? '' : t).trim();
+    if (!t) return;
+    const i = t.indexOf('<');
+    if (i >= 0) { const inner = t.slice(i + 1, t.lastIndexOf('>')); for (const a of topSplit(inner)) walk(a); return; }
+    const b = S.baseName(t);
+    if (b && !S.TRIVIAL.has(b) && !INJ_CONTAINER.has(b)) out.push(b);
+  };
+  for (const t of list || []) walk(t);
+  return [...new Set(out)];
+}
+
+/** Ноты бина — стиль spring.js: @Имя(значение до 40 символов). */
+function binNotes(list) {
+  return (list || []).filter((a) => NOTE_ANN.includes(a[0])).map((a) => {
+    const raw = a[1] || '';
+    const v = raw ? S.annArg(raw, 'value') || raw : '';
+    return '@' + a[0] + (v ? '(' + v.slice(0, 40) + ')' : '');
+  }).join(' ');
+}
+
+/** Скоуп-аннотации списка, подтверждённые импортами файла. */
+const scopesOf = (list, ns) => (list || []).map((a) => a[0]).filter((s) => SCOPE.includes(s) && by(ns, s, PKG.scope));
+
+/**
+ * CDI-бины и продюсеры Quarkus. taken — Set «p:l» из Spring-строк: классы и методы, уже показанные там, не печатаются второй раз.
+ * @returns {Array<{text, p, l, inj: string[]}>}
+ */
+function beans(idx, q, taken) {
+  taken = taken || new Set();
+  const stereotypes = new Set(); // свои стереотипы: типы @interface с @Stereotype
+  for (const n of idx.nodes) for (const d of n.decls) if (d.k === '@interface' && S.hasAnn(d.ann, 'Stereotype') && by(n.ns, 'Stereotype', PKG.cdi)) stereotypes.add(d.n);
+  const rows = [];
+  const push = (n, text, l, inj) => { if (!taken.has(n.p + ':' + l)) rows.push({ text, p: n.p, l, inj: inj || [] }); };
+  for (const n of idx.nodes) {
+    const ns = n.ns;
+    for (const d of n.decls) {
+      const scope = scopesOf(d.ann, ns)[0];
+      const stereo = (d.ann || []).map((a) => a[0]).find((a) => stereotypes.has(a));
+      const impl = (d.implT || []).length ? '  implements ' + d.implT.join(', ') : '';
+      const dNotes = binNotes(d.ann);
+      const tail = dNotes ? '  ' + dNotes : '';
+      if (scope || stereo) push(n, '@' + (scope || stereo) + ' ' + d.n + impl + tail, d.l, injTypes(d.di));
+      else if (S.hasAnn(d.ann, 'Scheduled') && by(ns, 'Scheduled', PKG.scheduler)) push(n, '@Scheduled ' + d.n + impl + '  (Singleton по умолчанию)' + tail, d.l, injTypes(d.di));
+      else if (S.hasAnn(d.ann, 'Startup') && by(ns, 'Startup', ['io.quarkus.runtime'])) push(n, '@Startup ' + d.n + impl + '  (ApplicationScoped по умолчанию)' + tail, d.l, injTypes(d.di));
+      else if (d.mem.some((m) => m.k === 'method' && ['Observes', 'ObservesAsync'].some((a) => S.hasAnn(m.ann, a) && by(ns, a, PKG.event)))) push(n, '@Dependent (наблюдатель событий) ' + d.n + impl + tail, d.l, injTypes(d.di));
+      for (const m of d.mem) {
+        if (m.k !== 'method' && m.k !== 'field') continue;
+        const prod = S.hasAnn(m.ann, 'Produces') && by(ns, 'Produces', PKG.cdi);
+        const mScope = m.k === 'method' ? scopesOf(m.ann, ns)[0] : '';
+        const auto = !prod && !!mScope && !!m.ret && m.ret !== 'void'; // метод со скоупом и возвращаемым значением — авто-продюсер
+        if (!prod && !auto) continue;
+        const type = m.k === 'method' ? m.ret : m.t;
+        const params = (m.ps || []).map((p) => (p.t ? p.t + ' ' + p.n : p.n)).join(', ');
+        const sig = m.k === 'method' ? m.n + '(' + params + ')' : m.n;
+        const pNotes = binNotes(m.ann);
+        const notes = (prod ? scopesOf(m.ann, ns).map((s) => '@' + s) : []).concat(pNotes ? [pNotes] : []).join(' ');
+        push(n, (prod ? '@Produces' : '@' + mScope) + ' ' + (type || '?') + ' → ' + sig + '  (' + d.n + ')' + (notes ? '  ' + notes : ''), m.l, injTypes((m.ps || []).map((p) => p.t)));
+      }
+    }
+  }
+  const lq = (q || '').toLowerCase();
+  return rows.filter((r) => !lq || (r.text + ' ' + r.inj.join(' ')).toLowerCase().includes(lq));
+}
 // ==================== конфигурация (задача 6) ====================
 /** @returns {Array<{key, nkey, kind, p, l, owner}>} — тот же формат, что у Spring-части propUsages в jv.js */
 function propUsages() { return []; }
@@ -255,6 +335,44 @@ checks.endpoints = (chk) => {
   chk('quarkus: endpoints — фильтр q', filtered.length === 1 && filtered[0].cls === 'RemoteClient' && endpoints(idx, 'petresource').every((r) => r.cls === 'PetResource'), JSON.stringify(filtered));
   chk('quarkus: endpoints — чужой @Path строк не даёт', endpoints({ nodes: [node('src/main/java/demo/Foreign.java',
     ['jakarta.ws.rs.GET', 'org.foo.Path'], '@Path("/foreign")\npublic class Foreign {\n  @GET public String get() { return ""; }\n}\n')] }).length === 0);
+};
+
+checks.beans = (chk) => {
+  const { parseJava } = require('./java');
+  const { nsOf } = require('./index'); // внутри функции: index.js подключает этот модуль на верхнем уровне
+  const src = (imports, body) => 'package demo;\n' + imports.map((x) => 'import ' + x + ';').join('\n') + (imports.length ? '\n' : '') + body;
+  const idxOf = (imports, body, p) => { const r = parseJava(src(imports, body)); const node = { p: p || 'src/main/java/demo/X.java', decls: r.decls }; const ns = nsOf(r); if (ns) node.ns = ns; return { nodes: [node] }; };
+  const texts = (rows) => rows.map((r) => r.text).join('\n');
+
+  const scopes = beans(idxOf(['jakarta.enterprise.context.ApplicationScoped', 'jakarta.inject.Singleton', 'jakarta.enterprise.context.RequestScoped'],
+    '@ApplicationScoped class A {}\n@Singleton class B {}\n@RequestScoped class C {}\nclass Plain {}\n'), '', new Set());
+  chk('quarkus: beans — скоупы CDI (ApplicationScoped/Singleton/RequestScoped)', scopes.length === 3 && / A\b/.test(texts(scopes)) && / B\b/.test(texts(scopes)) && / C\b/.test(texts(scopes)), texts(scopes));
+
+  const prod = beans(idxOf(['jakarta.enterprise.inject.Produces', 'jakarta.enterprise.context.ApplicationScoped'],
+    'class P {\n  @Produces @ApplicationScoped public Clock clock(Svc s) { return null; }\n  @ApplicationScoped public Svc auto(Dep d) { return null; }\n}\n'), '', new Set());
+  chk('quarkus: beans — @Produces-метод и авто-продюсер', prod.length === 2 && texts(prod).includes('@Produces Clock → clock(Svc s)  (P)  @ApplicationScoped') && texts(prod).includes('@ApplicationScoped Svc → auto(Dep d)  (P)'), texts(prod));
+
+  const st = beans(idxOf(['jakarta.enterprise.inject.Stereotype', 'jakarta.enterprise.context.ApplicationScoped'],
+    '@Stereotype @interface Upper { }\n@Upper class Svc {}\n'), '', new Set());
+  chk('quarkus: beans — пользовательский стереотип', st.length === 1 && st[0].text === '@Upper Svc', texts(st));
+
+  const sch = beans(idxOf(['io.quarkus.scheduler.Scheduled'], '@Scheduled(every = "1h") class Job {}\n'), '', new Set());
+  chk('quarkus: beans — @Scheduled-класс без скоупа', sch.length === 1 && sch[0].text === '@Scheduled Job  (Singleton по умолчанию)', texts(sch));
+
+  const notes = beans(idxOf(['jakarta.enterprise.context.ApplicationScoped', 'jakarta.inject.Named', 'jakarta.enterprise.inject.Alternative', 'io.quarkus.arc.DefaultBean'],
+    '@ApplicationScoped @Named("x") @Alternative @DefaultBean class N {}\n'), '', new Set());
+  chk('quarkus: beans — ноты @Named/@Alternative/@DefaultBean', notes.length === 1 && notes[0].text === '@ApplicationScoped N  @Named("x") @Alternative @DefaultBean', texts(notes));
+
+  const inj = beans(idxOf(['jakarta.enterprise.context.ApplicationScoped', 'jakarta.inject.Inject', 'jakarta.enterprise.event.Event'],
+    '@ApplicationScoped class R {\n  @Inject Repo repo;\n  @Inject Event<Created> ev;\n}\n'), '', new Set());
+  chk('quarkus: beans — внедрения (generics распакован, контейнеры отброшены)', inj.length === 1 && inj[0].inj.join(',') === 'Repo,Created', JSON.stringify(inj[0] && inj[0].inj));
+
+  const tk = new Set(['src/main/java/demo/X.java:3']);
+  chk('quarkus: beans — taken подавляет повтор с Spring-строкой', beans(idxOf(['jakarta.enterprise.context.ApplicationScoped'], '@ApplicationScoped class X {}\n'), '', tk).length === 0);
+
+  const ws = beans(idxOf(['jakarta.ws.rs.Produces', 'jakarta.ws.rs.core.MediaType', 'jakarta.enterprise.context.ApplicationScoped'],
+    '@ApplicationScoped class Res {\n  @Produces(MediaType.TEXT_PLAIN) public String s() { return ""; }\n}\n'), '', new Set());
+  chk('quarkus: beans — @Produces из jakarta.ws.rs не продюсер CDI', ws.length === 1 && ws[0].text === '@ApplicationScoped Res', texts(ws));
 };
 
 module.exports = { PKG, WATCH, TEST_ANN, SCOPE, fromAny, by, roleOf, infoLines, dataLines, endpoints, beans, propUsages, entities, entityDetails, listeners, selftest, checks };
