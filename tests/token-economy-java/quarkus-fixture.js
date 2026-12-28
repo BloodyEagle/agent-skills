@@ -1,0 +1,261 @@
+'use strict';
+// quarkus-fixture.js — общая фикстура Quarkus-проекта для тестов профиля (только чтение; свои файлы дописывайте через p.write).
+const { project } = require('./helpers');
+
+const POM = [
+  '<project>',
+  '  <modelVersion>4.0.0</modelVersion>',
+  '  <groupId>org.acme</groupId>',
+  '  <artifactId>quarkus-fixture</artifactId>',
+  '  <version>1.0.0</version>',
+  '  <properties>',
+  '    <maven.compiler.release>17</maven.compiler.release>',
+  '    <project.build.sourceEncoding>UTF-8</project.build.sourceEncoding>',
+  '    <quarkus.platform.version>3.15.1</quarkus.platform.version>',
+  '  </properties>',
+  '  <dependencyManagement><dependencies><dependency><groupId>io.quarkus.platform</groupId><artifactId>quarkus-bom</artifactId>',
+  '    <version>${quarkus.platform.version}</version><type>pom</type><scope>import</scope></dependency></dependencies></dependencyManagement>',
+  '  <dependencies>',
+  '    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-rest</artifactId></dependency>',
+  '    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-rest-jackson</artifactId></dependency>',
+  '    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-hibernate-orm-panache</artifactId></dependency>',
+  '    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-jdbc-postgresql</artifactId></dependency>',
+  '    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-flyway</artifactId></dependency>',
+  '    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-smallrye-jwt</artifactId></dependency>',
+  '    <dependency><groupId>io.quarkus</groupId><artifactId>quarkus-messaging-kafka</artifactId></dependency>',
+  '  </dependencies>',
+  '  <build><plugins><plugin><groupId>io.quarkus</groupId><artifactId>quarkus-maven-plugin</artifactId>',
+  '    <version>${quarkus.platform.version}</version><extensions>true</extensions></plugin></plugins></build>',
+  '</project>',
+  ''
+].join('\n');
+
+const SOURCES = {
+  'src/main/java/org/acme/Paths.java': 'package org.acme;\n\npublic class Paths { public static final String PETS = "/pets"; }\n',
+  'src/main/java/org/acme/GreetingResource.java': [
+    'package org.acme;', '',
+    'import jakarta.annotation.security.RolesAllowed;',
+    'import jakarta.inject.Inject;',
+    'import jakarta.ws.rs.GET;',
+    'import jakarta.ws.rs.Path;',
+    'import jakarta.ws.rs.PathParam;',
+    'import jakarta.ws.rs.Produces;',
+    'import jakarta.ws.rs.core.MediaType;',
+    '',
+    '@Path("/hello")',
+    'public class GreetingResource {',
+    '    @Inject',
+    '    GreetingService service;',
+    '',
+    '    @GET',
+    '    @Path("/{name}")',
+    '    @Produces(MediaType.TEXT_PLAIN)',
+    '    @RolesAllowed("user")',
+    '    public String greet(@PathParam("name") String name) {',
+    '        return service.greet(name);',
+    '    }',
+    '}',
+    ''
+  ].join('\n'),
+  'src/main/java/org/acme/PetResource.java': [
+    'package org.acme;', '',
+    'import jakarta.transaction.Transactional;',
+    'import jakarta.ws.rs.Consumes;',
+    'import jakarta.ws.rs.DELETE;',
+    'import jakarta.ws.rs.GET;',
+    'import jakarta.ws.rs.POST;',
+    'import jakarta.ws.rs.Path;',
+    'import jakarta.ws.rs.PathParam;',
+    'import jakarta.ws.rs.core.MediaType;',
+    'import jakarta.ws.rs.core.Response;',
+    '',
+    '@Path(Paths.PETS)',
+    'public class PetResource {',
+    '    @Inject',
+    '    PetRepository repository;',
+    '',
+    '    @POST',
+    '    @Consumes(MediaType.APPLICATION_JSON)',
+    '    @Transactional',
+    '    public Response create(Pet pet) { repository.persist(pet); return Response.ok(pet).build(); }',
+    '',
+    '    @GET',
+    '    @Path("/{id}")',
+    '    public Pet get(@PathParam("id") Long id) { return repository.findById(id); }',
+    '',
+    '    @DELETE',
+    '    @Path("/{id}")',
+    '    public void delete(@PathParam("id") Long id) {}',
+    '}',
+    ''
+  ].join('\n'),
+  'src/main/java/org/acme/RemoteClient.java': [
+    'package org.acme;', '',
+    'import jakarta.ws.rs.GET;',
+    'import jakarta.ws.rs.Path;',
+    'import org.eclipse.microprofile.rest.client.inject.RegisterRestClient;',
+    '',
+    '@RegisterRestClient(configKey = "remote-api")',
+    'public interface RemoteClient {',
+    '    @GET',
+    '    @Path("/status")',
+    '    String status();',
+    '}',
+    ''
+  ].join('\n'),
+  'src/main/java/org/acme/GreetingService.java': [
+    'package org.acme;', '',
+    'import jakarta.enterprise.context.ApplicationScoped;',
+    '',
+    '@ApplicationScoped',
+    'public class GreetingService {',
+    '    public String greet(String name) { return "Hello " + name; }',
+    '}',
+    ''
+  ].join('\n'),
+  'src/main/java/org/acme/Producers.java': [
+    'package org.acme;', '',
+    'import jakarta.enterprise.context.ApplicationScoped;',
+    'import jakarta.enterprise.inject.Produces;',
+    'import java.time.Clock;',
+    '',
+    'public class Producers {',
+    '    @Produces',
+    '    @ApplicationScoped',
+    '    public Clock clock(GreetingService service) { return Clock.systemUTC(); }',
+    '}',
+    ''
+  ].join('\n'),
+  'src/main/java/org/acme/AppConfig.java': [
+    'package org.acme;', '',
+    'import io.smallrye.config.ConfigMapping;',
+    'import io.smallrye.config.WithDefault;',
+    'import io.smallrye.config.WithName;',
+    '',
+    '@ConfigMapping(prefix = "app")',
+    'public interface AppConfig {',
+    '    @WithDefault("20")',
+    '    int pageSize();',
+    '    @WithName("mail-from")',
+    '    String mailFrom();',
+    '    Mail mail();',
+    '    interface Mail {',
+    '        String host();',
+    '    }',
+    '}',
+    ''
+  ].join('\n'),
+  'src/main/java/org/acme/MailConfig.java': [
+    'package org.acme;', '',
+    'import jakarta.inject.Singleton;',
+    'import org.eclipse.microprofile.config.inject.ConfigProperty;',
+    '',
+    '@Singleton',
+    'public record MailConfig(@ConfigProperty(name = "app.mail.from") String from,',
+    '                         @ConfigProperty(name = "app.mail.password") String password) {}',
+    ''
+  ].join('\n'),
+  'src/main/java/org/acme/Pet.java': [
+    'package org.acme;', '',
+    'import io.quarkus.hibernate.orm.panache.PanacheEntity;',
+    'import jakarta.persistence.Entity;',
+    'import jakarta.persistence.Table;',
+    '',
+    '@Entity',
+    '@Table(name = "pets")',
+    'public class Pet extends PanacheEntity {',
+    '    public String name;',
+    '}',
+    ''
+  ].join('\n'),
+  'src/main/java/org/acme/PetRepository.java': [
+    'package org.acme;', '',
+    'import io.quarkus.hibernate.orm.panache.PanacheRepository;',
+    'import jakarta.enterprise.context.ApplicationScoped;',
+    'import jakarta.transaction.Transactional;',
+    '',
+    '@ApplicationScoped',
+    'public class PetRepository implements PanacheRepository<Pet> {',
+    '    public Pet findByName(String name) { return find("name = ?1", name).firstResult(); }',
+    '',
+    '    public java.util.List<Pet> alive() { return list("status", PetStatus.ALIVE); }',
+    '',
+    '    @Transactional',
+    '    public void add(Pet pet) { persist(pet); }',
+    '}',
+    ''
+  ].join('\n'),
+  'src/main/java/org/acme/Handler.java': [
+    'package org.acme;', '',
+    'import io.quarkus.runtime.StartupEvent;',
+    'import jakarta.enterprise.context.ApplicationScoped;',
+    'import jakarta.enterprise.event.Event;',
+    'import jakarta.enterprise.event.Observes;',
+    'import jakarta.enterprise.event.TransactionPhase;',
+    'import jakarta.inject.Inject;',
+    'import org.eclipse.microprofile.reactive.messaging.Channel;',
+    'import org.eclipse.microprofile.reactive.messaging.Emitter;',
+    'import org.eclipse.microprofile.reactive.messaging.Incoming;',
+    '',
+    '@ApplicationScoped',
+    'public class Handler {',
+    '    @Inject',
+    '    Event<PetCreated> events;',
+    '',
+    '    @Inject',
+    '    @Channel("pets-out")',
+    '    Emitter<String> emitter;',
+    '',
+    '    void onStart(@Observes StartupEvent event) {}',
+    '',
+    '    void onCreated(@Observes(during = TransactionPhase.AFTER_SUCCESS) PetCreated event) {}',
+    '',
+    '    @Incoming("pets-in")',
+    '    public void consume(String message) {}',
+    '',
+    '    public void publish() { events.fire(new PetCreated()); emitter.send("pet"); }',
+    '}',
+    ''
+  ].join('\n'),
+  'src/main/java/org/acme/PetCreated.java': 'package org.acme;\n\npublic record PetCreated(Long id) {}\n',
+  'src/main/java/org/acme/PetStatus.java': 'package org.acme;\n\npublic enum PetStatus { ALIVE, LOST }\n',
+  'src/test/java/org/acme/GreetingResourceTest.java': [
+    'package org.acme;', '',
+    'import io.quarkus.test.junit.QuarkusTest;',
+    '',
+    '@QuarkusTest',
+    'public class GreetingResourceTest {}',
+    ''
+  ].join('\n'),
+  'src/main/resources/application.properties': [
+    'quarkus.application.name=fixture',
+    'quarkus.datasource.db-kind=postgresql',
+    'quarkus.datasource.username=app',
+    'quarkus.datasource.password=s3cret-props',
+    '%dev.quarkus.http.port=8081',
+    '%test.quarkus.http.port=0',
+    'mp.messaging.incoming.pets-in.connector=smallrye-kafka',
+    'mp.messaging.incoming.pets-in.topic=pets',
+    'mp.messaging.outgoing.pets-out.topic=pets-out',
+    'app.mail.from=noreply@example.org',
+    'app.mail.password=mail-secret-props',
+    ''
+  ].join('\n'),
+  'src/main/resources/db/migration/V1.0__pets.sql': 'CREATE TABLE pets (id BIGINT PRIMARY KEY, name VARCHAR(255));\n'
+};
+
+/** Quarkus-проект во временном каталоге; `query` — run с проверкой exit 0. */
+function quarkusProject(t, extra) {
+  const p = project(t);
+  p.write('pom.xml', POM);
+  for (const [rel, data] of Object.entries(SOURCES)) p.write(rel, data);
+  for (const [rel, data] of Object.entries(extra || {})) p.write(rel, data);
+  const query = (...args) => {
+    const r = p.run(...args);
+    if (r.error || r.status !== 0) throw new Error('jv.js упал: ' + (r.stdout || '') + (r.stderr || ''));
+    return r.stdout;
+  };
+  return { ...p, query };
+}
+
+module.exports = { quarkusProject, POM, SOURCES };

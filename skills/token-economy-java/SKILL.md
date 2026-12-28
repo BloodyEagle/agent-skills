@@ -1,7 +1,7 @@
 ---
 name: token-economy-java
-version: 1.3.3
-description: 'Экономный анализ проектов на Java 17+ и Spring Boot 3+ скриптом jv.js — без чтения файлов целиком. Звать для поиска определений, статического графа связей (наследование, эвристики внедрения зависимостей), файловых метрик, git-хотспотов, оглавлений классов, реализаций интерфейса, HTTP-эндпоинтов, бинов и конфигурации с маскированием секретов, JPA-полей и репозиториев, каталога таблиц и миграций, слушателей событий и очередей, сигнатур классов библиотек из jar без декомпиляции. Правила стека — references/java.md.'
+version: 1.4.0
+description: 'Экономный анализ проектов на Java 17+, Spring Boot 3+ и Quarkus 3+ скриптом jv.js — без чтения файлов целиком. Звать для поиска определений, статического графа связей (наследование, эвристики внедрения зависимостей), файловых метрик, git-хотспотов, оглавлений классов, реализаций интерфейса, HTTP-эндпоинтов, Spring- и CDI-бинов и конфигурации с маскированием секретов, JPA-полей и репозиториев (включая Panache), каталога таблиц и миграций, слушателей событий и очередей, сигнатур классов библиотек из jar без декомпиляции. Правила стека — references/java.md; профиль Quarkus — references/quarkus.md.'
 ---
 
 # Skill: token-economy-java
@@ -40,7 +40,7 @@ description: 'Экономный анализ проектов на Java 17+ и 
 
 ## Правила (строго)
 
-1. Один раз за разговор, прежде чем читать или править файлы, вызови `info`: версии Spring Boot и Java, модули, главный класс, профили, кодировка файлов.
+1. Один раз за разговор, прежде чем читать или править файлы, вызови `info`: версии Spring Boot и Quarkus и Java, модули, главный класс, профили, кодировка файлов.
 
 **CodeGraph рядом.** `info` сохраняет поля `integrations.codegraph` (`available`, `cli_version`, `index`, `db_path`, `reason`) и добавляет полный абсолютный `executable`, `source` (`path` или `home`), `hint` (строка или `null`). CLI ищется сначала в `PATH`; только при отсутствии кандидата — в домашнем `.local/bin` (`os.homedir()` в JavaScript, `os.path.expanduser('~')` в Python). Имена: `codegraph.cmd`, `codegraph.bat`, `codegraph.exe` на Windows; `codegraph` на POSIX. Неработающий кандидат в `PATH` не маскируется; выбранные `executable`/`source` сохраняются при ошибке проверки версии. Детект запускает лишь `version` с таймаутом 2 с: без `index`/`init`, чтения содержимого базы и кэша детекта. Нет CLI — `reason=not_installed`; нет индекса — `reason=no_index`: прежний путь, не структурный `explore`.
 
@@ -51,12 +51,15 @@ description: 'Экономный анализ проектов на Java 17+ и 
 2. Файл короче 300 строк читай напрямую. Файл от 300 строк — сначала `outline`, затем точечное чтение диапазона (Read(offset, limit)); диапазоны строк есть в выводе `outline` и `symbol`.
 3. Где определён класс, интерфейс, метод, поле или таблица БД — `symbol`. Где встречается текст — `search` (для yml, properties, sql, xml передавай `ext`).
 4. Перед правкой общего класса (интерфейс сервиса, сущность, DTO, конфигурация) вызови `rdeps`: он покажет статические использования, эвристические связи внедрения (`inject`) и тесты в пределах индекса. Реализации и наследники — `impls`; роль `service`/`repository` не доказывает активацию бина.
-5. Вопросы по Spring решай профильными операциями, а не чтением файлов:
+5. Вопросы по Spring и Quarkus решай профильными операциями, а не чтением файлов (профиль Quarkus — `references/quarkus.md`):
    - какие есть HTTP-эндпоинты, какой метод обслуживает URL — `endpoints`;
    - какие бины есть, что внедряется куда, что создаёт `@Bean` — `beans`;
    - где задано и где используется свойство — `config` (значения паролей, токенов и ключей скрыты; не читай `application*.yml` ради них и не выводи секреты в ответе);
    - поля сущности, таблица, репозиторий и его запросы — `entities`; колонки и миграции таблицы — `table`;
    - кто слушает событие, топик или очередь, что выполняется по расписанию — `listeners`.
+
+В Quarkus-проекте `endpoints` показывает JAX-RS-ресурсы и `@RegisterRestClient`-клиенты, `beans` — CDI-бины и продюсеры, `config` понимает профиль в ключе `%dev.`, `entities` привязывает Panache-репозитории, `listeners` — наблюдателей событий и каналы Reactive Messaging.
+
 6. Сигнатуры классов и методов библиотек (Spring, Jackson, Hibernate…) узнавай через `sig` по полному имени класса. Не угадывай API, не открывай jar и не декомпилируй.
 7. Lombok-код (геттеры, сеттеры, конструкторы, билдеры) в исходниках отсутствует: не ищи такие методы через `symbol`, смотри аннотации класса в `outline`.
 8. Правки штатным инструментом разрешены только в файлах UTF-8. Если `info` показал файлы не в UTF-8, читай их операцией `read`, правь `patch`, создавай `create`.
@@ -112,7 +115,9 @@ hotspots — «где болит» по git-истории, только чте�
 
 Вывод — общий текст: `src/Foo.java  fan-in 12 (p95)  fan-out 4  dependents(2) 27  impact 41  pagerank 0.0132 (p95)`. Неизвестный файл — `Ошибка`, exit1, подсказка `op=stats`; пустой граф — `Граф пуст: <root>/.jv-cache/index.json`; цикл — `циклов: N` без подсказки `op=cycles` (такой операции нет). На прогретом индексе metrics не меняет граф и parse-кэш; холодный вызов законно строит их.
 
-### Spring
+### Spring и Quarkus
+
+Spring-специфика ниже; Quarkus-эквиваленты (JAX-RS, CDI, `@ConfigProperty`/`@ConfigMapping`, профили `%dev.`, `Event.fire`, `@Incoming`/`@Outgoing`, Panache) разбираются теми же операциями — см. `references/quarkus.md`.
 
 beans — стереотипные классы (`@Service`, `@Component`, `@Repository`, `@Controller`, `@Configuration`, `@ConfigurationProperties`, `@FeignClient`…), репозитории Spring Data и `@Bean`-методы с типом результата, условиями (`@Profile`, `@Primary`, `@ConditionalOn…`) и внедряемыми зависимостями. Фильтр — `query`.
 
@@ -185,6 +190,15 @@ Spring:
     node "<SCRIPTS_DIR>\jv.js" op=table name=users
     node "<SCRIPTS_DIR>\jv.js" op=listeners query='UserCreatedEvent'
 
+Quarkus:
+
+    node "<SCRIPTS_DIR>\jv.js" op=endpoints query='/api/users'
+    node "<SCRIPTS_DIR>\jv.js" op=beans query='Security'
+    node "<SCRIPTS_DIR>\jv.js" op=config query='app.mail'
+    node "<SCRIPTS_DIR>\jv.js" op=entities query='User'
+    node "<SCRIPTS_DIR>\jv.js" op=table name=users
+    node "<SCRIPTS_DIR>\jv.js" op=listeners query='UserCreatedEvent'
+
 sig:
 
     node "<SCRIPTS_DIR>\jv.js" op=sig name=org.springframework.web.client.RestClient
@@ -198,7 +212,7 @@ read / patch / create (для не-UTF-8; `read` доступен и для UTF-
 
     {"op":"patch","file":"src/main/java/com/acme/Foo.java","old":"return 1;","new":"return 2;"}
 
-Подробности про индекс, определение ролей и ограничения: `references/spring.md`.
+Подробности про индекс, определение ролей и ограничения: `references/spring.md`; профиль Quarkus — `references/quarkus.md`.
 
 Самопроверка скрипта (индекс проекта не нужен):
 

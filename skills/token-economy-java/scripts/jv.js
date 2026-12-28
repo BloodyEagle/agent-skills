@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 'use strict';
-// jv.js — token-economy для Java и Spring Boot 3+. Принимает JSON из stdin (или аргументы key=value, или @файл.json),
+// jv.js — token-economy для Java, Spring Boot 3+ и Quarkus 3+. Принимает JSON из stdin (или аргументы key=value, или @файл.json),
 // отвечает компактным текстом. Операции: info, search, symbol, deps, rdeps, path, node, stats, outline, impls,
 // beans, endpoints, config, entities, table, listeners, sig, read, patch, create, build, hotspots.
 
@@ -11,8 +11,9 @@ const { posix, safePath, listFiles, readText, encodeText, writeAtomic } = requir
 const { makeCtx, ensureIndex, buildIndex, loadJson, CACHE_DIR } = require('./lib/index');
 const { computeMetrics, parseMetricsArgs, metricsRows, formatMetrics } = require('./lib/metrics');
 const { buildInfo } = require('./lib/build');
-const { parseYaml, parseProperties, show, norm, isConfigFile, redactLines } = require('./lib/config');
+const { parseYaml, parseProperties, show, norm, isConfigFile, isEnvFile, splitProfile, redactLines, redactEnv } = require('./lib/config');
 const S = require('./lib/spring');
+const Q = require('./lib/quarkus');
 const CF = require('./lib/classfile');
 
 try { process.stdout.setDefaultEncoding('utf8'); } catch (e) { /* ignore */ }
@@ -117,7 +118,9 @@ function configEntries() {
     const fm = /^(?:application|bootstrap)-([\w.-]+)\.(?:ya?ml|properties)$/.exec(base);
     const docs = /\.properties$/.test(base) ? parseProperties(text) : parseYaml(text);
     for (const doc of docs) for (const e of doc.entries) {
-      res.push({ key: e.key, nkey: norm(e.key), value: e.value, file: f, line: e.line, profile: fm ? fm[1] : (doc.profile || 'default') });
+      // Quarkus (SmallRye Config): профиль в ключе, «%dev.key=value» и блок «"%dev":» в YAML
+      const sp = splitProfile(e.key);
+      res.push({ key: sp.key, nkey: norm(sp.key), value: e.value, file: f, line: e.line, profile: fm ? fm[1] : (sp.profile || doc.profile || 'default') });
     }
   }
   return res;
@@ -144,7 +147,7 @@ function propUsages(idx) {
       for (const nm of S.evalStrings(S.annArg(argText, 'name', 'value'), '', consts)) add(pf + nm, '@ConditionalOnProperty');
     } else if (a === 'getProperty') add(argText.replace(/"/g, ''), 'getProperty');
   }
-  return res;
+  return [...res, ...Q.propUsages(idx)]; // Spring — как прежде, затем использования Quarkus (ConfigProperty, ConfigMapping, getValue)
 }
 
 // ---------- CodeGraph ----------
@@ -227,15 +230,22 @@ const ops = {
     const lines = [];
     lines.push(`сборка: ${b.tool}` + (b.modules.length ? `; модули: ${b.modules.join(', ')}` : ''));
     const major = b.boot ? parseInt(b.boot, 10) : null;
-    lines.push(`Spring Boot: ${b.boot || 'не найден'}` + (major && major < 3 ? '  (ВНИМАНИЕ: скилл рассчитан на Boot 3+: jakarta.*, Java 17+)' : '') + `; Java: ${b.java || 'не найдена'}`);
-    const mains = idx.nodes.filter((n) => n.decls.some((d) => S.hasAnn(d.ann, 'SpringBootApplication')));
+    const qMajor = b.quarkus && b.quarkus.version ? parseInt(b.quarkus.version, 10) : null;
+    // строка фреймворка: для проекта без Quarkus — прежняя, побайтно; в одном репозитории могут быть Boot и Quarkus
+    const bootPart = b.boot ? `Spring Boot: ${b.boot}` + (major && major < 3 ? '  (ВНИМАНИЕ: скилл рассчитан на Boot 3+: jakarta.*, Java 17+)' : '') : b.quarkus ? null : 'Spring Boot: не найден';
+    const quarkusPart = b.quarkus ? `Quarkus: ${b.quarkus.version || 'версия не определена'}` + (qMajor && qMajor < 3 ? '  (ВНИМАНИЕ: скилл рассчитан на Quarkus 3+: jakarta.*, Java 17+)' : '') : null;
+    lines.push([bootPart, quarkusPart].filter(Boolean).join(' + ') + `; Java: ${b.java || 'не найдена'}`);
+    if (b.quarkus) lines.push(...Q.infoLines(b));
+    const mains = idx.nodes.filter((n) => n.decls.some((d) => S.hasAnn(d.ann, 'SpringBootApplication', 'QuarkusMain')));
     if (mains.length) lines.push('главный класс: ' + mains.map((n) => `${n.decls[0].n} (${n.p})`).join(', '));
     if (b.libs.length) lines.push('зависимости: ' + b.libs.join(', '));
     const files = configFiles();
     const entries = configEntries();
     const profiles = new Set(entries.map((e) => e.profile).filter((p) => p !== 'default'));
     const active = entries.find((e) => e.key === 'spring.profiles.active' || e.key === 'spring.profiles.default');
-    lines.push(`конфигурация: ${files.length ? files.join(', ') : 'application.yml / .properties не найдены'}` + (profiles.size ? `; профили: ${[...profiles].join(', ')}` : '') + (active ? `; spring.profiles.active=${active.value}` : ''));
+    const qProfile = entries.find((e) => e.key === 'quarkus.profile');
+    lines.push(`конфигурация: ${files.length ? files.join(', ') : 'application.yml / .properties не найдены'}` + (profiles.size ? `; профили: ${[...profiles].join(', ')}` : '') + (active ? `; spring.profiles.active=${active.value}` : '') + (qProfile ? `; quarkus.profile=${qProfile.value}` : ''));
+    if (b.quarkus) lines.push(...Q.dataLines(b, entries));
     const kinds = {};
     for (const n of idx.nodes) kinds[n.kind] = (kinds[n.kind] || 0) + 1;
     lines.push(`в индексе файлов: ${idx.nodes.length} (` + Object.entries(kinds).sort((a, c) => c[1] - a[1]).map(([k, v]) => `${k} ${v}`).join(', ') + ')');
@@ -245,6 +255,8 @@ const ops = {
     if (enc.cp1251) lines.push('ВНИМАНИЕ: есть файлы не в UTF-8. Читай их операцией read, правь операцией patch: штатные инструменты испортят кириллицу.');
     const jx = idx.nodes.filter((n) => n.javax);
     if (jx.length && (major === null || major >= 3)) lines.push(`ВНИМАНИЕ: ${jx.length} файл(ов) используют javax.persistence / servlet / validation (в Boot 3 это jakarta.*): ` + jx.slice(0, 3).map((n) => n.p).join(', ') + (jx.length > 3 ? ' …' : ''));
+    const jxq = b.quarkus && (!qMajor || qMajor >= 3) ? idx.nodes.filter((n) => n.javaxQ) : [];
+    if (jxq.length) lines.push(`ВНИМАНИЕ: ${jxq.length} файл(ов) используют javax.ws.rs / enterprise / inject / transaction (в Quarkus 3 это jakarta.*): ` + jxq.slice(0, 3).map((n) => n.p).join(', ') + (jxq.length > 3 ? ' …' : ''));
     if (String(args.integrations) !== '0') {
       const codegraph = detectCodegraph(ctx.root);
       lines.push('integrations: ' + JSON.stringify({codegraph}));
@@ -270,7 +282,7 @@ const ops = {
       if (text.includes('\0')) continue;
       let hit = false;
       const ls = text.split(/\r?\n/);
-      const visible = isConfigFile(rel) ? redactLines(text, /\.properties$/i.test(rel)) : ls;
+      const visible = isEnvFile(rel) ? redactEnv(text) : isConfigFile(rel) ? redactLines(text, /\.properties$/i.test(rel)) : ls;
       for (let i = 0; i < ls.length; i++) {
         const m = rx.exec(ls[i]);
         if (!m) continue;
@@ -439,7 +451,9 @@ const ops = {
 
   beans() {
     const idx = ensureIndex(ctx);
-    const rows = S.beans(idx, args.query);
+    const springRows = S.beans(idx, args.query);
+    const taken = new Set(springRows.map((r) => `${r.p}:${r.l}`)); // класс, уже показанный Spring-частью, второй раз не печатается
+    const rows = [...springRows, ...Q.beans(idx, args.query, taken)];
     if (!rows.length) return out('бинов не найдено' + (args.query ? ` по запросу «${args.query}»` : ''));
     const lines = [];
     for (const r of rows.slice(0, 70)) lines.push(`${r.text}  ${r.p}:${r.l}` + (r.inj.length ? `  ← ${r.inj.join(', ')}` : ''));
@@ -449,9 +463,10 @@ const ops = {
 
   endpoints() {
     const idx = ensureIndex(ctx);
-    const rows = S.endpoints(idx, args.query);
+    // профиль — объединение: контроллеры Spring MVC и ресурсы JAX-RS/Quarkus REST в одном репозитории сортируются вместе
+    const rows = [...S.endpoints(idx, args.query), ...Q.endpoints(idx, args.query)].sort((a, b) => a.path.localeCompare(b.path) || a.http.localeCompare(b.http));
     if (!rows.length) return out('эндпоинтов не найдено' + (args.query ? ` по запросу «${args.query}»` : ''));
-    const lines = rows.slice(0, 80).map((r) => `${r.http} ${r.path}  → ${r.cls}#${r.method}(${short(r.params, 80)})` + (r.client ? '  [client]' : '') + (r.sec ? `  [${r.sec}]` : '') + `  ${r.p}:${r.l}`);
+    const lines = rows.slice(0, 80).map((r) => `${r.http} ${r.path}  → ${r.cls}#${r.method}(${short(r.params, 80)})` + (r.client ? '  [client]' : '') + (r.kind ? `  [${r.kind}]` : '') + (r.sec ? `  [${r.sec}]` : '') + `  ${r.p}:${r.l}`);
     if (rows.length > 80) lines.push(`… ещё ${rows.length - 80} (уточните query)`);
     out(...lines);
   },
@@ -485,22 +500,25 @@ const ops = {
 
   entities() {
     const idx = ensureIndex(ctx);
-    const rows = S.entities(idx, args.query);
+    const rows = [...S.entities(idx, args.query), ...Q.entities(idx, args.query)]; // JPA — как прежде, затем MongoDB
     if (!rows.length) return out('сущностей не найдено' + (args.query ? ` по запросу «${args.query}»` : ''));
+    const store = (r) => (r.coll ? '  коллекция ' + r.coll : r.table ? '  таблица ' + r.table : '');
     if (!args.query && rows.length > 12) {
-      return out(...rows.map((r) => `${r.d.n}  ${r.kind}${r.table ? '  таблица ' + r.table : ''}  ${r.n.p}`).slice(0, 80), 'уточните query для полей и репозиториев');
+      return out(...rows.map((r) => `${r.d.n}  ${r.kind}${store(r)}  ${r.n.p}`).slice(0, 80), 'уточните query для полей и репозиториев');
     }
     const lines = [];
     for (const r of rows.slice(0, 8)) {
-      lines.push(`${r.d.n}  ${r.kind}${r.table ? '  таблица ' + r.table : ''}  ${r.n.p}:${r.d.l}-${r.d.e}`);
-      for (const f of S.entityFields(idx, r.d, 0)) lines.push('  ' + f);
-      for (const rp of r.repos) {
-        lines.push(`  репозиторий: ${rp.d.n} (${(rp.d.extT || [])[0]})  ${rp.n.p}:${rp.d.l}`);
+      lines.push(`${r.d.n}  ${r.kind}${store(r)}  ${r.n.p}:${r.d.l}-${r.d.e}`);
+      const detail = Q.entityDetails(idx, r); // Panache-репозиторий, обращения к сущности, пометки полей
+      for (const f of [...S.entityFields(idx, r.d, 0), ...detail.notes]) lines.push('  ' + f);
+      for (const rp of [...r.repos, ...detail.repos]) {
+        lines.push(`  репозиторий: ${rp.d.n} (${(rp.d.extT || [])[0] || (rp.d.implT || [])[0]})  ${rp.n.p}:${rp.d.l}`);
         for (const m of rp.d.mem.filter((x) => x.k === 'method').slice(0, 15)) {
           const qa = (m.ann || []).find((a) => a[0] === 'Query' || a[0] === 'NamedQuery');
-          lines.push(`    ${short(m.sig, 100)}` + (qa ? `  @${qa[0]}(${short(qa[1], 90)})` : ''));
+          lines.push(`    ${short(m.sig, 100)}` + (qa ? `  @${qa[0]}(${short(qa[1], 90)})` : '') + (rp.queries && rp.queries.has(m.l) ? `  Panache: ${rp.queries.get(m.l)}` : ''));
         }
       }
+      for (const c of detail.calls.slice(0, 15)) lines.push('  ' + c);
     }
     if (rows.length > 8) lines.push(`… ещё сущностей: ${rows.length - 8}`);
     out(...lines);
@@ -514,6 +532,10 @@ const ops = {
     const lines = [];
     for (const r of S.entities(idx, lq).filter((x) => x.table && x.table.toLowerCase().replace(' (по умолчанию)', '') === lq)) {
       lines.push(`${q}  (JPA: ${r.d.n}, ${r.n.p}:${r.d.l}-${r.d.e})`);
+      S.entityFields(idx, r.d, 0).slice(0, 40).forEach((f) => lines.push('  ' + f));
+    }
+    for (const r of Q.entities(idx, lq).filter((x) => x.coll && x.coll.toLowerCase() === lq)) { // MongoDB: коллекция вместо таблицы
+      lines.push(`${q}  (MongoDB: ${r.d.n}, коллекция ${r.coll}, ${r.n.p}:${r.d.l}-${r.d.e})`);
       S.entityFields(idx, r.d, 0).slice(0, 40).forEach((f) => lines.push('  ' + f));
     }
     const strip = (s) => s.replace(/[`"\[\]]/g, '').split('.').pop().toLowerCase();
@@ -557,7 +579,8 @@ const ops = {
 
   listeners() {
     const idx = ensureIndex(ctx);
-    const rows = S.listeners(idx, args.query);
+    // Spring — как прежде, затем Quarkus; каналы Reactive Messaging связываются с топиком по конфигурации
+    const rows = [...S.listeners(idx, args.query), ...Q.listeners(idx, args.query, configEntries())];
     if (!rows.length) return out('слушателей и публикаций не найдено' + (args.query ? ` по запросу «${args.query}»` : ''));
     const lines = rows.slice(0, 60).map((r) => `${r.text}  ${r.p}:${r.l}`);
     if (rows.length > 60) lines.push(`… ещё ${rows.length - 60} (уточните query)`);
@@ -743,6 +766,9 @@ ops.selftest = function () {
   chk('spring: annArg', S.annArg('"/api/{id}"', 'value') === '"/api/{id}"' && S.annArg('path = "/x"', 'value', 'path') === '"/x"');
   chk('spring: evalExpr/evalStrings', S.evalExpr('"api" + "/users"', '', new Map()) === 'api/users' && S.evalStrings('{ "a", "b" }', '', new Map()).join('|') === 'a|b');
   chk('spring: baseName', S.baseName('List<org.foo.User>') === 'List' && S.baseName('org.foo.User...') === 'org.foo.User');
+
+  // quarkus-профиль (lib/quarkus.js): чистые функции на встроенных примерах; группы build/core — задача 1, остальные — задачи 2–6
+  Q.selftest(chk);
 
   if (bad.length) {
     console.log('\nпровалено: ' + bad.join(', '));

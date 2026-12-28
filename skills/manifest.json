@@ -1,6 +1,6 @@
 {
   "schemaVersion": 1,
-  "generated": "2026-12-27",
+  "generated": "2026-12-28",
   "skills": [
     {
       "name": "automateskill",
@@ -22,10 +22,10 @@
     },
     {
       "name": "token-economy-java",
-      "version": "1.3.3",
-      "updated": "2026-11-23",
-      "files": 16,
-      "sha256": "ee41aa6dbc02381edef1afc8f3966951cce9a107136c216840f2a457bf3a20d7",
+      "version": "1.4.0",
+      "updated": "2026-12-28",
+      "files": 18,
+      "sha256": "ae0321c21b74c0c1ba9572b45e0145ade910aca38a32dab20b17368c42339d7b",
       "requires": [
         "node>=18"
       ]

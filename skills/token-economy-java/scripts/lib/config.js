@@ -1,12 +1,21 @@
 'use strict';
-// config.js — плоский разбор конфигурации Spring Boot: YAML (подмножество: вложенные ключи, списки, несколько
-// документов через «---», блочные скаляры) и .properties. Для каждого ключа сохраняются номер строки и профиль.
+// config.js — плоский разбор конфигурации Spring Boot и Quarkus: YAML (подмножество: вложенные ключи, списки, несколько
+// документов через «---», блочные скаляры) и .properties. Для каждого ключа сохраняются номер строки и профиль:
+// Spring — по имени файла и документу, Quarkus (SmallRye Config) — ещё и по префиксу ключа «%dev.».
 
 const SECRET = /(password|passwd|pwd|secret|token|credential|private[-_.]?key|api[-_.]?key|access[-_.]?key|client[-_.]?secret|salt)/i;
 
 const ENV_REF = /^\$\{[\w.-]+\}$/;
 const hidden = (key, value) => (SECRET.test(key) && value && !ENV_REF.test(value)) || (/^[\[{]/.test(value) && SECRET.test(value.replace(/"(?:\\.|[^"\\])*"(?=\s*:)/g, unquote)));
-const isConfigFile = (file) => /(?:^|[/\\])(application|bootstrap)[^/\\]*\.(ya?ml|properties)$/i.test(file);
+const isConfigFile = (file) => /(?:^|[/\\])(?:application|bootstrap|microprofile-config)[^/\\]*\.(?:ya?ml|properties)$/i.test(file);
+// .env — источник конфигурации Quarkus в каталоге запуска: в выборку config не входит, но в search значения секретных ключей маскируются
+const isEnvFile = (file) => /(?:^|[/\\])\.env$/i.test(file);
+
+/** Профиль в ключе вида «%dev.key=value» (SmallRye Config; профилей может быть несколько: «%prod,dev.key»): {key, profile}; без префикса профиль — null. */
+function splitProfile(key) {
+  const m = /^%([\w,-]+)\.(.+)$/.exec(key); // профиль — первый сегмент до точки; «%prod,dev.key» — список профилей
+  return m ? { key: m[2], profile: m[1] } : { key, profile: null };
+}
 
 /** Значение для вывода: секреты скрыты; только ${ENV} без значения по умолчанию остаётся видимым. */
 function show(key, value) {
@@ -166,4 +175,12 @@ function redactLines(text, properties) {
   return out;
 }
 
-module.exports = { parseYaml, parseProperties, show, norm, SECRET, isConfigFile, redactLines };
+/** Строки .env для search: KEY=value и «export KEY=value»; значение секретного ключа заменяется на ***. */
+function redactEnv(text) {
+  return text.split(/\r?\n/).map((raw) => {
+    const m = /^(\s*(?:export\s+)?)([A-Za-z_][\w.-]*)(\s*=\s*)(.*)$/.exec(raw);
+    return m && hidden(m[2], m[4].trim()) ? m[1] + m[2] + m[3] + '***' : raw;
+  });
+}
+
+module.exports = { parseYaml, parseProperties, show, norm, SECRET, isConfigFile, isEnvFile, splitProfile, redactLines, redactEnv };
