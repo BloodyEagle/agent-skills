@@ -118,3 +118,16 @@ test('quarkus: чужие @ConfigRoot/@ConfigGroup роли config не дают
   assert.equal(roleCount(out, 'config'), roleCount(base, 'config'), out);
   assert.equal(roleCount(out, 'class'), roleCount(base, 'class') + 2, out);
 });
+
+test('jv.js: индекс чужой версии не переиспользуется — роли пересчитываются (кэш от 1.4.0)', (t) => {
+  // Роль хранится в узле индекса: пока версия индекса не поднята, кэш, построенный 1.4.0, отдаёт старые роли.
+  const p = quarkusProject(t);
+  const file = path.join(p.root, '.jv-cache', 'index.json');
+  p.query('op=info');
+  const idx = JSON.parse(fs.readFileSync(file, 'utf8'));
+  assert.equal(idx.v, 3, 'версия индекса поднята: роли из roleOf пересчитаны');
+  fs.writeFileSync(file, JSON.stringify({ v: idx.v - 1, nodes: idx.nodes.map((x) => ({ ...x, kind: 'stale' })) }));
+  const out = p.query('op=info');
+  assert.ok(!/\bstale \d+\b/.test(out), 'индекс чужой версии переиспользован: ' + out);
+  assert.equal(JSON.parse(fs.readFileSync(file, 'utf8')).v, 3);
+});

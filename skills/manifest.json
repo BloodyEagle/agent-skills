@@ -25,7 +25,7 @@
       "version": "1.4.1",
       "updated": "2026-12-28",
       "files": 18,
-      "sha256": "b6fc907f7540e9356b98ce7d8503bcfd0ec92b7b306757d41abfd0892d5b8a9f",
+      "sha256": "69137c3069dfa17b4659153409509ff7de63cd7039a39d60897c62ccdf8083a0",
       "requires": [
         "node>=18"
       ]
