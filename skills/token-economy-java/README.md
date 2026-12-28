@@ -117,6 +117,7 @@ node --test tests/token-economy-java/quarkus-build.test.js
 node --test tests/token-economy-java/quarkus-endpoints.test.js tests/token-economy-java/quarkus-beans.test.js
 node --test tests/token-economy-java/quarkus-entities.test.js tests/token-economy-java/quarkus-listeners.test.js
 node --test tests/token-economy-java/quarkus-config.test.js tests/token-economy-java/quarkus-docs.test.js
+node --test tests/token-economy-java/spring-golden.test.js tests/token-economy-java/spring-unaffected.test.js tests/token-economy-java/profile-gates.test.js
 ```
 
 The tests do not run Maven/Gradle, use no network and do not touch real user caches. The YAML format stays a subset, not a full YAML parser; unknown tags and alias/merge computations are not interpreted.

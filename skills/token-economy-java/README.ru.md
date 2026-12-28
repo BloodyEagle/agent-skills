@@ -117,6 +117,7 @@ node --test tests/token-economy-java/quarkus-build.test.js
 node --test tests/token-economy-java/quarkus-endpoints.test.js tests/token-economy-java/quarkus-beans.test.js
 node --test tests/token-economy-java/quarkus-entities.test.js tests/token-economy-java/quarkus-listeners.test.js
 node --test tests/token-economy-java/quarkus-config.test.js tests/token-economy-java/quarkus-docs.test.js
+node --test tests/token-economy-java/spring-golden.test.js tests/token-economy-java/spring-unaffected.test.js tests/token-economy-java/profile-gates.test.js
 ```
 
 Тесты не запускают Maven/Gradle, не используют сеть и не изменяют реальные пользовательские кэши. Формат YAML остаётся подмножеством, не полноценным YAML-парсером; неизвестные теги и alias/merge-вычисления не интерпретируются.

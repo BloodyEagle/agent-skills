@@ -16,7 +16,7 @@
 | Вопрос | Операция |
 |---|---|
 | Какие HTTP-эндпоинты, кто обслуживает URL | `endpoints` — ресурсы `@Path` + `@GET|@POST|…` (Jakarta REST), параметры `@Rest*` (quarkus-rest), клиенты `@RegisterRestClient` (`[client]`), WebSocket (`[ws]`), sub-resource (`[locator]`), ограничения `@RolesAllowed` |
-| Какие бины, что куда внедряется, что создаёт `@Produces` | `beans` — классы с CDI-скоупом, стереотипы, продюсеры (в т.ч. авто-продюсеры со скоупом на методе) |
+| Какие бины, что куда внедряется, что создаёт `@Produces` | `beans` — классы с CDI-скоупом, стереотипы, продюсеры (в т.ч. авто-продюсеры со скоупом на методе), классы-наблюдатели без скоупа (`@Dependent`) |
 | Где задано и где используется свойство | `config` — профиль в ключе `%dev.`, файл `application-<profile>.properties`, использования `@ConfigProperty`, `@ConfigMapping`, `getConfig().getValue` |
 | Поля сущности, таблица/коллекция, репозиторий и запросы | `entities` — JPA (в т.ч. Panache: `PanacheRepository<T>`, `PanacheEntity`), MongoDB (`@MongoEntity(collection=…)`); `table` |
 | Кто слушает событие, топик или очередь, что по расписанию | `listeners` — `@Observes`/`@ObservesAsync`, `Event.fire`, `@Incoming`/`@Outgoing` (канал→топик по конфигурации), `Emitter.send`, `@Scheduled` |
@@ -41,3 +41,4 @@
 - Sub-resource locators — только пометка `[locator]`; вложенные ресурсы не раскрываются.
 - Каналы без конфигурации показываются с пометкой «topic по умолчанию = имя канала».
 - Короткие имена аннотаций подтверждаются импортами файла; класс без импортов опознаётся по имени (редкие коллизии возможны).
+- Эвристики по форме вызова печатаются только с доказательством фреймворка в файле: публикация `Event.fire` — при импорте CDI `Event` или поле-получателе типа `Event<…>`; обращения `Тип.find("…")` — только для сущностей active record (`extends PanacheEntity…`); `getConfig().getValue` — при импорте `org.eclipse.microprofile.config`. Поэтому в проектах без Quarkus (Spring Boot, чистая Java) такие вызовы вывод не меняют.
