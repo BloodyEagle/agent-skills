@@ -1,0 +1,143 @@
+# эталон «без потерь»: token-economy-java 1.3.3 (bd95518), фикстура spring-fixture.js, 20 операций
+## op=info integrations=0
+сборка: Maven
+Spring Boot: 3.2.0; Java: 17
+главный класс: DemoApplication (src/main/java/org/acme/DemoApplication.java)
+зависимости: data-jpa, flyway-core, postgresql, spring-kafka, validation, web
+конфигурация: src/main/resources/application-dev.properties, src/main/resources/application.yml; профили: dev
+в индексе файлов: 10 (config 2, service 2, entity 1, repository 1, record 1, controller 1, client 1, test 1)
+кодировка .java: ascii 10
+
+## op=endpoints
+GET /api/pets  → PetController#all()  src/main/java/org/acme/web/PetController.java:14
+POST /api/pets  → PetController#create(@RequestBody Pet pet)  src/main/java/org/acme/web/PetController.java:21
+GET /api/pets/{id}  → PetController#one(@PathVariable Long id)  [PreAuthorize("hasRole('USER')")]  src/main/java/org/acme/web/PetController.java:17
+GET /status  → RemoteApi#status()  [client]  src/main/java/org/acme/web/RemoteApi.java:6
+
+## op=beans
+@SpringBootApplication DemoApplication  src/main/java/org/acme/DemoApplication.java:4
+@Configuration AppConfig  src/main/java/org/acme/config/AppConfig.java:6
+@Bean clock → Clock  (AppConfig)  src/main/java/org/acme/config/AppConfig.java:8
+@ConfigurationProperties MailProps  prefix=app.mail  src/main/java/org/acme/config/AppConfig.java:12
+@Repository PetRepository  (JpaRepository<Pet, Long>)  src/main/java/org/acme/data/PetRepository.java:5
+@Service MsgService  src/main/java/org/acme/service/MsgService.java:4  ← KafkaTemplate
+@Service PetService  src/main/java/org/acme/service/PetService.java:10  ← PetRepository, ApplicationEventPublisher
+@RestController PetController  src/main/java/org/acme/web/PetController.java:7  ← PetService
+@FeignClient RemoteApi  src/main/java/org/acme/web/RemoteApi.java:4
+
+## op=config
+файлы: src/main/resources/application-dev.properties, src/main/resources/application.yml
+ключей: 9; профили: dev (2), default (7)
+префиксы: spring.datasource (4), app.mail (2), logging.level (1), spring.application (1), spring.jpa (1)
+уточните query: часть ключа
+
+## op=config query=spring.datasource
+spring.datasource.password = ***  [default]  src/main/resources/application.yml:7
+spring.datasource.url = jdbc:postgresql://localhost:5432/pets  [default]  src/main/resources/application.yml:5
+spring.datasource.url = jdbc:postgresql://localhost:5432/pets_dev  [dev]  src/main/resources/application-dev.properties:1
+spring.datasource.username = app  [default]  src/main/resources/application.yml:6
+
+## op=config query=app.mail
+app.mail.from = noreply@example.org  [default]  src/main/resources/application.yml:13
+app.mail.password = ***  [default]  src/main/resources/application.yml:14
+используется:
+  @ConfigurationProperties(prefix) app.mail  MailProps  src/main/java/org/acme/config/AppConfig.java:12
+
+## op=entities
+Pet  entity  таблица pets  src/main/java/org/acme/data/Pet.java:6-13
+  id Long [PK, generated]
+  name String
+  status String
+  репозиторий: PetRepository (JpaRepository<Pet, Long>)  src/main/java/org/acme/data/PetRepository.java:5
+    List<Pet> findByStatus(String status)  @Query("select p from Pet p where p.status = ?1")
+    long deleteByStatus(String status)
+
+## op=entities query=Pet
+Pet  entity  таблица pets  src/main/java/org/acme/data/Pet.java:6-13
+  id Long [PK, generated]
+  name String
+  status String
+  репозиторий: PetRepository (JpaRepository<Pet, Long>)  src/main/java/org/acme/data/PetRepository.java:5
+    List<Pet> findByStatus(String status)  @Query("select p from Pet p where p.status = ?1")
+    long deleteByStatus(String status)
+
+## op=table name=pets
+pets  (JPA: Pet, src/main/java/org/acme/data/Pet.java:6-13)
+  id Long [PK, generated]
+  name String
+  status String
+SQL: src/main/resources/db/migration/V1__init.sql:1
+  колонки: id BIGSERIAL PK, name VARCHAR(255), status VARCHAR(32)
+
+## op=listeners
+kafka.send(pets, payload)  src/main/java/org/acme/service/MsgService.java:10
+@Scheduled cron = "0 0 * * * *"  → PetService#audit  src/main/java/org/acme/service/PetService.java:28
+@EventListener событие PetCreated  → PetService#onCreated  src/main/java/org/acme/service/PetService.java:31
+publishEvent PetCreated  src/main/java/org/acme/service/PetService.java:24
+
+## op=search query=secret ext=.properties,.yml,.env
+src/main/resources/application.yml
+  7: password: ***
+  14: password: ***
+-- совпадений: 2, файлов: 1
+
+## op=search query=secret ext=.properties,.yml
+src/main/resources/application.yml
+  7: password: ***
+  14: password: ***
+-- совпадений: 2, файлов: 1
+
+## op=stats
+файлов: 10  связей: 6
+  config: 2  service: 2  entity: 1  repository: 1  record: 1  controller: 1  client: 1  test: 1
+самые востребованные:
+  3  src/main/java/org/acme/data/Pet.java
+  1  src/main/java/org/acme/data/PetRepository.java
+  1  src/main/java/org/acme/service/PetCreated.java
+  1  src/main/java/org/acme/service/PetService.java
+
+## op=symbol name=Pet
+org.acme.data.Pet  class  src/main/java/org/acme/data/Pet.java:6-13
+
+## op=outline file=src/main/java/org/acme/service/PetService.java
+src/main/java/org/acme/service/PetService.java  [service]  (34 строк, ascii)
+package org.acme.service
+L10-33    class PetService  @Service
+            inject: PetRepository, ApplicationEventPublisher
+L12         PetRepository repo
+L13         ApplicationEventPublisher publisher
+L15-15      public PetService(PetRepository repo, ApplicationEventPublisher publisher)
+L17-17      public List<Pet> findAll()
+L19-19      public Pet find(Long id)
+L21-26      @Transactional public Pet save(Pet pet)
+L28-29      @Scheduled(cron = "0 0 * * * *") public void audit()
+L31-32      @EventListener public void onCreated(PetCreated event)
+
+## op=node file=src/main/java/org/acme/service/PetService.java
+src/main/java/org/acme/service/PetService.java  [service]  34 строк  ascii
+  class org.acme.service.PetService  10-33
+использует:
+1 src/main/java/org/acme/data/Pet.java [entity] (uses)
+1 src/main/java/org/acme/data/PetRepository.java [repository] (inject)
+1 src/main/java/org/acme/service/PetCreated.java [record] (uses)
+используют его:
+1 src/main/java/org/acme/web/PetController.java [controller] (inject)
+
+## op=deps file=src/main/java/org/acme/service/PetService.java
+src/main/java/org/acme/service/PetService.java [service]: использует — 3 (глубина 1)
+1 src/main/java/org/acme/data/Pet.java [entity] (uses)
+1 src/main/java/org/acme/data/PetRepository.java [repository] (inject)
+1 src/main/java/org/acme/service/PetCreated.java [record] (uses)
+
+## op=rdeps file=src/main/java/org/acme/data/Pet.java
+src/main/java/org/acme/data/Pet.java [entity]: используют — 3 (глубина 1)
+1 src/main/java/org/acme/data/PetRepository.java [repository] (uses)
+1 src/main/java/org/acme/service/PetService.java [service] (uses)
+1 src/main/java/org/acme/web/PetController.java [controller] (uses)
+
+## op=metrics file=src/main/java/org/acme/data/Pet.java
+src/main/java/org/acme/data/Pet.java  fan-in 3 (p95)  fan-out 0  dependents(2) 3  impact 3  pagerank 0.2280 (p95)
+
+## op=impls name=PetRepository
+src/main/java/org/acme/data/PetRepository.java: наследников и реализаций в проекте нет
+
