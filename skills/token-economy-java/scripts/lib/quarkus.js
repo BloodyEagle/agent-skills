@@ -248,8 +248,94 @@ function beans(idx, q, taken) {
   return rows.filter((r) => !lq || (r.text + ' ' + r.inj.join(' ')).toLowerCase().includes(lq));
 }
 // ==================== конфигурация (задача 6) ====================
-/** @returns {Array<{key, nkey, kind, p, l, owner}>} — тот же формат, что у Spring-части propUsages в jv.js */
-function propUsages() { return []; }
+const { norm } = require('./config');
+
+// пакет @RegisterRestClient: короткое имя подтверждается импортом файла (ns)
+const REST_CLIENT_PKG = ['org.eclipse.microprofile.rest.client.inject'];
+
+/** camelCase → kebab-case (SmallRye Config: pageSize → page-size). */
+const kebab = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
+
+/** Значение аргумента аннотации без кавычек; константы раскрываются так же, как в Spring-части propUsages. */
+const argValue = (v, consts, owner) => (v === null || v === undefined ? '' : S.evalStrings(v, owner || '', consts)[0]);
+
+/** Члены конфиг-группы: record-компоненты или методы без параметров. */
+function mappingMembers(d) {
+  if (d.comps) return d.comps.map((c) => ({ n: c.n, ret: c.t, l: c.l, av: c.av, ann: c.ann }));
+  return (d.mem || []).filter((m) => m.k === 'method' && !(m.ps || []).length);
+}
+
+/** Типы-группы у типа с @ConfigMapping: вложенные типы и типы с @ConfigMapping/@ConfigGroup. Глубже не разворачиваем. */
+function groupTypes(idx, d) {
+  const set = new Set();
+  for (const n of idx.nodes) for (const d2 of n.decls) {
+    if (d2 === d) continue;
+    if (d2.f.startsWith(d.f + '.') || (d2.ann || []).some((a) => a[0] === 'ConfigMapping' || a[0] === 'ConfigGroup')) set.add(d2.n);
+  }
+  return set;
+}
+
+/**
+ * Использования конфигурации Quarkus: @ConfigProperty, @ConfigMapping (тип и ключи членов), getConfig().getValue/
+ * getOptionalValue, @IfBuildProperty/@UnlessBuildProperty, @RegisterRestClient. Тот же формат, что у Spring-части
+ * propUsages в jv.js — печать реализована там. Чистая функция: только индекс.
+ * @returns {Array<{key, nkey, kind, p, l, owner}>}
+ */
+function propUsages(idx) {
+  const consts = S.constTable(idx);
+  const res = [];
+  const add = (n, key, kind, l, owner) => res.push({ key, nkey: norm(key), kind, p: n.p, l, owner });
+  for (const n of idx.nodes) {
+    const ns = n.ns;
+    // владелец: компонента record → поле на той же строке → метод/конструктор, покрывающий строку → тип
+    const ownerOf = (line, a, argText) => {
+      const pair = (x) => x[0] === a && x[1] === argText;
+      for (const d of n.decls) {
+        if (line < d.l || line > d.e) continue;
+        const c = d.comps && d.comps.find((x) => (x.av || []).some(pair));
+        if (c) return d.n + '#' + c.n;
+        const f = d.mem.find((x) => x.k === 'field' && x.l === line && (x.ann || []).some(pair));
+        if (f) return d.n + '#' + f.n;
+        const m = d.mem.find((x) => (x.k === 'method' || x.k === 'ctor') && line >= x.l && line <= x.e);
+        if (m) return m.k === 'ctor' ? d.n : d.n + '#' + m.n; // параметр конструктора: владелец — тип
+        return d.n;
+      }
+      return '';
+    };
+    for (const [a, argText, line] of n.props || []) {
+      if (a === 'ConfigProperty') { // без имени ключа нет — это член @ConfigMapping (обрабатывается ниже)
+        const v = S.annArg(argText, 'name', 'value');
+        if (v !== null) add(n, argValue(v, consts), '@ConfigProperty', line, ownerOf(line, a, argText));
+      } else if (a === 'ConfigMapping') {
+        if (!by(ns, 'ConfigMapping', PKG.mapping)) continue;
+        const d = n.decls.find((x) => line >= x.l && line <= x.e);
+        if (!d) continue;
+        const prefix = argValue(S.annArg(argText, 'prefix', 'value'), consts);
+        if (!prefix) continue;
+        add(n, prefix, '@ConfigMapping', d.l, d.n); // usage на сам тип
+        const groups = groupTypes(idx, d);
+        for (const m of mappingMembers(d)) {
+          const wn = (m.av || m.ann || []).find((x) => x[0] === 'WithName'); // @WithName("x") → x вместо kebab-имени
+          const name = wn ? argValue(S.annArg(wn[1], 'name', 'value'), consts) : kebab(m.n);
+          const isGroup = m.ret && groups.has(S.baseName(m.ret));
+          add(n, prefix + '.' + name + (isGroup ? '  (группа)' : ''), '@ConfigMapping', m.l != null ? m.l : d.l, d.n + '#' + m.n);
+        }
+      } else if (a === 'getValue' || a === 'getOptionalValue') {
+        add(n, argValue(argText, consts), a, line, ownerOf(line, a, argText));
+      } else if (a === 'IfBuildProperty' || a === 'UnlessBuildProperty') {
+        for (const v of S.evalStrings(S.annArg(argText, 'name', 'value'), '', consts)) add(n, v, '@' + a, line, ownerOf(line, a, argText));
+      }
+    }
+    // @RegisterRestClient — не в n.props (PROP_ANN его не хранит): аннотация самого типа
+    for (const d of n.decls) {
+      const r = (d.ann || []).find((x) => x[0] === 'RegisterRestClient');
+      if (!r || !by(ns, 'RegisterRestClient', REST_CLIENT_PKG)) continue;
+      const ck = S.annArg(r[1], 'configKey');
+      add(n, 'quarkus.rest-client.' + (ck === null ? '"' + d.f + '"' : argValue(ck, consts)) + '.url', '@RegisterRestClient', d.l, d.n);
+    }
+  }
+  return res;
+}
 // ==================== сущности (задача 4) ====================
 /** @returns {Array<{d, n, kind: 'mongo', coll, repos: []}>} — сущности MongoDB (@MongoEntity); JPA печатает Spring-ветка */
 function entities(idx, q) {
@@ -569,6 +655,38 @@ checks.listeners = (chk) => {
   chk('quarkus: поле не-Emitter с @Channel не печатается', !has('bad-ch'), JSON.stringify(texts));
   const def = listeners({ nodes: [node([...ev, ...msg], 'public class D { @Outgoing("x-out") String p() { return ""; } }')] }, '', []);
   chk('quarkus: нет ключа топика — «(ch) (по умолчанию)»', def.some((r) => r.text.includes('topic x-out (по умолчанию)')), JSON.stringify(def.map((r) => r.text)));
+};
+
+checks.config = (chk) => {
+  const { parseJava } = require('./java');
+  const { nsOf } = require('./index');
+  const src = (imports, body) => 'package demo;\n' + imports.map((x) => 'import ' + x + ';').join('\n') + (imports.length ? '\n' : '') + body;
+  const rows = (imports, body) => {
+    const r = parseJava(src(imports, body));
+    return propUsages({ nodes: [{ p: 'src/main/java/demo/X.java', ns: nsOf(r), props: r.props, decls: r.decls }] });
+  };
+  const get = (list, key) => list.find((u) => u.key === key);
+  const CP = ['org.eclipse.microprofile.config.inject.ConfigProperty'];
+  const cp = rows(CP, '@Singleton public record R(@ConfigProperty(name = "app.a") String a) {}');
+  chk('quarkus: config — @ConfigProperty на record-компоненте', !!get(cp, 'app.a') && get(cp, 'app.a').kind === '@ConfigProperty' && get(cp, 'app.a').owner === 'R#a', JSON.stringify(cp));
+  const field = rows(CP, 'class F { @ConfigProperty(name = "app.f") String f; }');
+  chk('quarkus: config — @ConfigProperty на поле', get(field, 'app.f') && get(field, 'app.f').owner === 'F#f', JSON.stringify(field));
+  const ctor = rows(CP, 'class C { C(@ConfigProperty(name = "app.c") String c) {} }');
+  chk('quarkus: config — @ConfigProperty на параметре конструктора', get(ctor, 'app.c') && get(ctor, 'app.c').owner === 'C', JSON.stringify(ctor));
+  const map = rows(['io.smallrye.config.ConfigMapping', 'io.smallrye.config.WithName'],
+    '@ConfigMapping(prefix = "app") interface M { int pageSize(); @WithName("mail-from") String mailFrom(); Group group(); interface Group { String host(); } }');
+  chk('quarkus: config — @ConfigMapping: тип, kebab и @WithName', get(map, 'app') && get(map, 'app').owner === 'M' &&
+    !!get(map, 'app.page-size') && get(map, 'app.mail-from') && get(map, 'app.mail-from').owner === 'M#mailFrom', JSON.stringify(map));
+  chk('quarkus: config — вложенная группа', !!get(map, 'app.group  (группа)') && get(map, 'app.group  (группа)').owner === 'M#group', JSON.stringify(map));
+  const gv = rows([], 'class X { String r() { return ConfigProvider.getConfig().getValue("app.v", String.class); } }');
+  chk('quarkus: config — getValue', get(gv, 'app.v') && get(gv, 'app.v').kind === 'getValue' && get(gv, 'app.v').owner === 'X#r', JSON.stringify(gv));
+  const ib = rows([], '@IfBuildProperty(name = "app.on") class B {}');
+  chk('quarkus: config — @IfBuildProperty', get(ib, 'app.on') && get(ib, 'app.on').kind === '@IfBuildProperty' && get(ib, 'app.on').owner === 'B', JSON.stringify(ib));
+  const RC = ['org.eclipse.microprofile.rest.client.inject.RegisterRestClient'];
+  const rc = rows(RC, '@RegisterRestClient(configKey = "api") interface C {}');
+  const rc2 = rows(RC, '@RegisterRestClient interface C {}');
+  chk('quarkus: config — @RegisterRestClient (configKey и FQCN)', get(rc, 'quarkus.rest-client.api.url') && get(rc, 'quarkus.rest-client.api.url').owner === 'C' &&
+    !!get(rc2, 'quarkus.rest-client."demo.C".url'), JSON.stringify([rc, rc2]));
 };
 
 module.exports = { PKG, WATCH, TEST_ANN, SCOPE, fromAny, by, roleOf, infoLines, dataLines, endpoints, beans, propUsages, entities, entityDetails, listeners, selftest, checks };
