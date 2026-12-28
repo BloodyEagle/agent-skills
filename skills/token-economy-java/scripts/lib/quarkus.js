@@ -19,6 +19,7 @@ const PKG = {
   mapping: ['io.smallrye.config'],
   restClient: ['org.eclipse.microprofile.rest.client.inject'], // @RegisterRestClient
   mongo: ['io.quarkus.mongodb.panache'], // @MongoEntity
+  configRoot: ['io.quarkus.runtime.annotations'], // @ConfigRoot, @ConfigGroup (расширения Quarkus)
   scheduler: ['io.quarkus.scheduler'],
   ws: ['io.quarkus.websockets.next', 'jakarta.websocket', 'javax.websocket']
 };
@@ -55,7 +56,7 @@ function roleOf(d, ns) {
   if (/Panache(?:Mongo)?Repository(?:Base)?\s*</.test((d.implT || []).join(' '))) return 'repository'; // implements PanacheRepository<T>
   if (has('MongoEntity') && by(ns, 'MongoEntity', PKG.mongo)) return 'entity';
   if (has('ConfigMapping') && by(ns, 'ConfigMapping', PKG.mapping)) return 'properties';
-  if (['ConfigRoot', 'ConfigGroup', 'ConfigSection'].some((x) => has(x) && by(ns, x, PKG.mapping))) return 'config';
+  if (['ConfigRoot', 'ConfigGroup'].some((x) => has(x) && by(ns, x, PKG.configRoot)) || (has('ConfigSection') && by(ns, 'ConfigSection', PKG.mapping))) return 'config';
   if (SCOPE.some((s) => has(s) && by(ns, s, PKG.scope))) return 'bean';
   return null;
 }
@@ -513,6 +514,10 @@ checks.core = (chk) => {
   chk('quarkus: роль test — src/integrationTest', role([], 'class X {}', 'src/integrationTest/java/demo/XIT.java') === 'test');
   chk('quarkus: чужие @RegisterRestClient и @MongoEntity ролей не дают', role(['org.foo.RegisterRestClient'], '@RegisterRestClient interface X {}') === 'interface' &&
     role(['org.foo.MongoEntity'], '@MongoEntity class X {}') === 'class');
+  chk('quarkus: роль config — канонические @ConfigRoot и @ConfigGroup из io.quarkus.runtime.annotations', role(['io.quarkus.runtime.annotations.ConfigRoot'], '@ConfigRoot class X {}') === 'config' &&
+    role(['io.quarkus.runtime.annotations.ConfigGroup'], '@ConfigGroup class X {}') === 'config');
+  chk('quarkus: чужие @ConfigRoot и @ConfigGroup роли config не дают', role(['com.acme.annotations.ConfigRoot'], '@ConfigRoot class X {}') === 'class' &&
+    role(['com.acme.annotations.ConfigGroup'], '@ConfigGroup class X {}') === 'class');
   const sp = ['%dev.quarkus.http.port', '%prod,dev.a.b', 'a.b'].map(splitProfile);
   chk('quarkus: профиль в ключе %dev.', sp[0].key === 'quarkus.http.port' && sp[0].profile === 'dev' && sp[1].profile === 'prod,dev' && sp[2].profile === null, JSON.stringify(sp));
   const b = { extensions: ['rest', 'rest-jackson', 'hibernate-orm-panache', 'flyway'] };
