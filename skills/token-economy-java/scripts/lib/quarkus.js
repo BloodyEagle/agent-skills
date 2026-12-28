@@ -321,6 +321,8 @@ function propUsages(idx) {
           add(n, prefix + '.' + name + (isGroup ? '  (группа)' : ''), '@ConfigMapping', m.l != null ? m.l : d.l, d.n + '#' + m.n);
         }
       } else if (a === 'getValue' || a === 'getOptionalValue') {
+        // доказательство MicroProfile Config — импорт пакета в файле; иначе это чужой x.getValue("…")
+        if (!ns || !(ns.imp.some((x) => x.startsWith('org.eclipse.microprofile.config.')) || ns.wild.includes('org.eclipse.microprofile.config'))) continue;
         add(n, argValue(argText, consts), a, line, ownerOf(line, a, argText));
       } else if (a === 'IfBuildProperty' || a === 'UnlessBuildProperty') {
         for (const v of S.evalStrings(S.annArg(argText, 'name', 'value'), '', consts)) add(n, v, '@' + a, line, ownerOf(line, a, argText));
@@ -379,8 +381,10 @@ function entityDetails(idx, r) {
   // пометка: id унаследован от библиотечного PanacheEntity
   const notes = (r.d.extT || []).some((t) => /PanacheEntity(Base)?/.test(t)) ? ['id Long  [PK]  (от PanacheEntity — библиотечный класс)'] : [];
   // обращения к сущности: Pet.find(...) из любого файла и вызов без получателя в её собственном файле
+  // обращения — только для active record (extends PanacheEntity/PanacheEntityBase/PanacheMongoEntity): иначе статический Pet.find("…") — произвольный Java, а не Panache
+  const activeRecord = (r.d.extT || []).some((t) => /^Panache(?:Mongo)?Entity(?:Base)?$/.test(String(t).split('<')[0].trim().split('.').pop()));
   const calls = [];
-  for (const n of idx.nodes) for (const x of n.pq || []) {
+  if (activeRecord) for (const n of idx.nodes) for (const x of n.pq || []) {
     const [recv, meth, query, line] = x;
     if (recv !== r.d.n && !(recv === '' && n === r.n)) continue;
     calls.push(`${recv || r.d.n}.${meth}("${query}")  → ${ownerOf(n, line)}  ${n.p}:${line}`);
@@ -441,15 +445,15 @@ function listeners(idx, q, entries) {
         }
       }
     }
-    // публикация CDI: publisher.fire/fireAsync — тип из new X, иначе из поля Event<Тип>
+    // публикация CDI: publisher.fire/fireAsync — только с доказательством: поле-получатель типа Event<Тип> либо импорт CDI Event в файле;
+    // тип — из new X, иначе из поля. Без доказательства строку не печатаем (обычный Java: executor.fire(new Job()))
+    const hasEventImport = !!ns && (ns.imp.some((x) => PKG.event.some((p) => x === p + '.Event')) || ns.wild.some((w) => PKG.event.includes(w)));
     for (const [recv, meth, newType, line] of n.cdi || []) {
       const d = n.decls.find((x) => line >= x.l && line <= x.e) || n.decls[0];
-      let type = newType && newType !== '?' ? newType : null;
-      if (!type) {
-        const f = d && d.mem.find((x) => x.k === 'field' && x.n === recv);
-        const em = f && /Event\s*<\s*([\w.]+)/.exec(f.t || '');
-        if (em) type = em[1];
-      }
+      const f = d && d.mem.find((x) => x.k === 'field' && x.n === recv);
+      const em = f && /Event\s*<\s*([\w.]+)/.exec(f.t || '');
+      if (!em && (f || !hasEventImport)) continue; // получатель — известное поле не-Event, либо нет доказательства: ни импорта, ни поля Event<Тип>
+      const type = newType && newType !== '?' ? newType : em ? em[1] : null;
       if (!type) continue; // тип не найден — строку не печатаем
       rows.push({ text: 'Event<' + type + '>.' + meth + '  → ' + ownerAt(d, line), p: n.p, l: line });
     }
@@ -607,6 +611,12 @@ checks.entities = (chk) => {
   chk('quarkus: entityDetails — count() без строкового аргумента запроса не даёт', !det.repos[0].d.mem.some((m) => m.n === 'countAll' && q.has(m.l)), JSON.stringify([...q.entries()]));
   chk('quarkus: entityDetails — пометка поля id от PanacheEntity', det.notes.length === 1 && det.notes[0] === 'id Long  [PK]  (от PanacheEntity — библиотечный класс)', JSON.stringify(det.notes));
   chk('quarkus: entityDetails — активная запись Pet.find из другого файла', det.calls.some((c) => c.startsWith('Pet.find("status = ?1")  → PetService#alive')), JSON.stringify(det.calls));
+  const plainIdx = { nodes: [
+    node('src/main/java/demo/Item.java', 'package demo;\nimport jakarta.persistence.Entity;\n@Entity\npublic class Item {\n    public String name;\n}\n'),
+    node('src/main/java/demo/ItemFinder.java', 'package demo;\npublic class ItemFinder {\n    public java.util.List<Item> all() { return Item.find("name", "x").list(); }\n}\n')
+  ] };
+  const plainDet = entityDetails(plainIdx, { d: plainIdx.nodes[0].decls[0], n: plainIdx.nodes[0] });
+  chk('quarkus: entityDetails — обращения JPA-сущности без Panache не печатаются', plainIdx.nodes[1].pq.length === 1 && plainDet.calls.length === 0, JSON.stringify([plainIdx.nodes[1].pq, plainDet.calls]));
 };
 
 checks.listeners = (chk) => {
@@ -655,6 +665,10 @@ checks.listeners = (chk) => {
   chk('quarkus: поле не-Emitter с @Channel не печатается', !has('bad-ch'), JSON.stringify(texts));
   const def = listeners({ nodes: [node([...ev, ...msg], 'public class D { @Outgoing("x-out") String p() { return ""; } }')] }, '', []);
   chk('quarkus: нет ключа топика — «(ch) (по умолчанию)»', def.some((r) => r.text.includes('topic x-out (по умолчанию)')), JSON.stringify(def.map((r) => r.text)));
+  const plain = listeners({ nodes: [node([], 'public class P {\n    Executor executor;\n    void run() { executor.fire(new Job()); callbacks.fire(new Job()); }\n}')] }, '', []);
+  chk('quarkus: публикация без доказательства Event не печатается (обычный Java)', plain.length === 0, JSON.stringify(plain.map((r) => r.text)));
+  const fq = listeners({ nodes: [node([], 'public class Q {\n    jakarta.enterprise.event.Event<PetCreated> events;\n    void publish() { events.fire(new PetCreated()); }\n}')] }, '', []);
+  chk('quarkus: Event полностью прописанным типом — публикация печатается', fq.length === 1 && fq[0].text === 'Event<PetCreated>.fire  → Q#publish', JSON.stringify(fq.map((r) => r.text)));
 };
 
 checks.config = (chk) => {
@@ -678,7 +692,7 @@ checks.config = (chk) => {
   chk('quarkus: config — @ConfigMapping: тип, kebab и @WithName', get(map, 'app') && get(map, 'app').owner === 'M' &&
     !!get(map, 'app.page-size') && get(map, 'app.mail-from') && get(map, 'app.mail-from').owner === 'M#mailFrom', JSON.stringify(map));
   chk('quarkus: config — вложенная группа', !!get(map, 'app.group  (группа)') && get(map, 'app.group  (группа)').owner === 'M#group', JSON.stringify(map));
-  const gv = rows([], 'class X { String r() { return ConfigProvider.getConfig().getValue("app.v", String.class); } }');
+  const gv = rows(['org.eclipse.microprofile.config.ConfigProvider'], 'class X { String r() { return ConfigProvider.getConfig().getValue("app.v", String.class); } }');
   chk('quarkus: config — getValue', get(gv, 'app.v') && get(gv, 'app.v').kind === 'getValue' && get(gv, 'app.v').owner === 'X#r', JSON.stringify(gv));
   const ib = rows([], '@IfBuildProperty(name = "app.on") class B {}');
   chk('quarkus: config — @IfBuildProperty', get(ib, 'app.on') && get(ib, 'app.on').kind === '@IfBuildProperty' && get(ib, 'app.on').owner === 'B', JSON.stringify(ib));
@@ -687,6 +701,8 @@ checks.config = (chk) => {
   const rc2 = rows(RC, '@RegisterRestClient interface C {}');
   chk('quarkus: config — @RegisterRestClient (configKey и FQCN)', get(rc, 'quarkus.rest-client.api.url') && get(rc, 'quarkus.rest-client.api.url').owner === 'C' &&
     !!get(rc2, 'quarkus.rest-client."demo.C".url'), JSON.stringify([rc, rc2]));
+  const gv2 = rows([], 'class Y { String r() { return appConfig.getValue("app.v"); } }');
+  chk('quarkus: config — getValue без импорта MicroProfile Config не печатается', !get(gv2, 'app.v'), JSON.stringify(gv2));
 };
 
 module.exports = { PKG, WATCH, TEST_ANN, SCOPE, fromAny, by, roleOf, infoLines, dataLines, endpoints, beans, propUsages, entities, entityDetails, listeners, selftest, checks };
