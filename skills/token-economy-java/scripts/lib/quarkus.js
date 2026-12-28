@@ -17,13 +17,16 @@ const PKG = {
   scope: ['jakarta.enterprise.context', 'javax.enterprise.context', 'jakarta.inject', 'javax.inject'],
   config: ['org.eclipse.microprofile.config.inject'],
   mapping: ['io.smallrye.config'],
+  restClient: ['org.eclipse.microprofile.rest.client.inject'], // @RegisterRestClient
+  mongo: ['io.quarkus.mongodb.panache'], // @MongoEntity
   scheduler: ['io.quarkus.scheduler'],
   ws: ['io.quarkus.websockets.next', 'jakarta.websocket', 'javax.websocket']
 };
 // имена, для которых index.js хранит импорты файла даже из «чужих» пакетов: явный импорт другого пакета опровергает коллизию
 const WATCH = new Set(['Path', 'GET', 'POST', 'PUT', 'DELETE', 'PATCH', 'HEAD', 'OPTIONS', 'Produces', 'Consumes', 'Singleton', 'Dependent',
   'ApplicationScoped', 'RequestScoped', 'SessionScoped', 'Scheduled', 'Observes', 'ObservesAsync', 'Incoming', 'Outgoing', 'Channel', 'Emitter', 'Startup',
-  'RegisterRestClient', 'ConfigProperty', 'ConfigMapping', 'MongoEntity', 'WebSocket', 'ServerEndpoint', 'IfBuildProfile', 'IfBuildProperty']);
+  'RegisterRestClient', 'ConfigProperty', 'ConfigMapping', 'MongoEntity', 'WebSocket', 'ServerEndpoint', 'IfBuildProfile', 'IfBuildProperty',
+  'ConfigRoot', 'ConfigGroup', 'ConfigSection']);
 
 /**
  * Принадлежит ли короткое имя name одному из пакетов pkgs — по импортам файла ns ({imp, wild}).
@@ -46,13 +49,13 @@ const SCOPE = ['ApplicationScoped', 'Singleton', 'RequestScoped', 'SessionScoped
 function roleOf(d, ns) {
   const names = (d.ann || []).map((a) => a[0]);
   const has = (...xs) => xs.some((x) => names.includes(x));
-  if (has('RegisterRestClient')) return 'client';
+  if (has('RegisterRestClient') && by(ns, 'RegisterRestClient', PKG.restClient)) return 'client';
   if (has('Path') && by(ns, 'Path', PKG.rs)) return 'controller';
   if (has('WebSocket', 'ServerEndpoint') && by(ns, has('WebSocket') ? 'WebSocket' : 'ServerEndpoint', PKG.ws)) return 'controller';
   if (/Panache(?:Mongo)?Repository(?:Base)?\s*</.test((d.implT || []).join(' '))) return 'repository'; // implements PanacheRepository<T>
-  if (has('MongoEntity')) return 'entity';
+  if (has('MongoEntity') && by(ns, 'MongoEntity', PKG.mongo)) return 'entity';
   if (has('ConfigMapping') && by(ns, 'ConfigMapping', PKG.mapping)) return 'properties';
-  if (has('ConfigRoot', 'ConfigGroup', 'ConfigSection')) return 'config';
+  if (['ConfigRoot', 'ConfigGroup', 'ConfigSection'].some((x) => has(x) && by(ns, x, PKG.mapping))) return 'config';
   if (SCOPE.some((s) => has(s) && by(ns, s, PKG.scope))) return 'bean';
   return null;
 }
@@ -88,7 +91,6 @@ const PARAM_RS = ['PathParam', 'QueryParam', 'HeaderParam', 'CookieParam', 'Form
 const PARAM_REACTIVE = ['RestPath', 'RestQuery', 'RestHeader', 'RestCookie', 'RestForm', 'RestMatrix'];
 const SECURITY_ANN = ['RolesAllowed', 'PermitAll', 'DenyAll', 'Authenticated', 'PermissionsAllowed'];
 const SECURITY_PKG = ['jakarta.annotation.security', 'javax.annotation.security', 'io.quarkus.security'];
-const CLIENT_PKG = ['org.eclipse.microprofile.rest.client.inject'];
 
 /** HTTP-метод из аннотации метода: стандартные глаголы JAX-RS или строковый аргумент @HttpMethod. */
 function httpOf(ann, ns) {
@@ -136,7 +138,7 @@ function endpoints(idx, q) {
       }
       continue;
     }
-    const isClient = (d.ann || []).some((a) => a[0] === 'RegisterRestClient' && by(ns, 'RegisterRestClient', CLIENT_PKG));
+    const isClient = (d.ann || []).some((a) => a[0] === 'RegisterRestClient' && by(ns, 'RegisterRestClient', PKG.restClient));
     const clsPath = (d.ann || []).find((a) => a[0] === 'Path' && by(ns, 'Path', PKG.rs));
     if (!isClient && !clsPath) continue;
     const clsPaths = clsPath ? S.evalStrings(S.annArg(clsPath[1], 'value', 'path'), d.n, consts) : [];
@@ -228,7 +230,7 @@ function beans(idx, q, taken) {
       if (scope || stereo) push(n, '@' + (scope || stereo) + ' ' + d.n + impl + tail, d.l, injTypes(d.di));
       else if (S.hasAnn(d.ann, 'Scheduled') && by(ns, 'Scheduled', PKG.scheduler)) push(n, '@Scheduled ' + d.n + impl + '  (Singleton по умолчанию)' + tail, d.l, injTypes(d.di));
       else if (S.hasAnn(d.ann, 'Startup') && by(ns, 'Startup', ['io.quarkus.runtime'])) push(n, '@Startup ' + d.n + impl + '  (ApplicationScoped по умолчанию)' + tail, d.l, injTypes(d.di));
-      else if (d.mem.some((m) => m.k === 'method' && ['Observes', 'ObservesAsync'].some((a) => S.hasAnn(m.ann, a) && by(ns, a, PKG.event)))) push(n, '@Dependent (наблюдатель событий) ' + d.n + impl + tail, d.l, injTypes(d.di));
+      else if (d.mem.some((m) => m.k === 'method' && ['Observes', 'ObservesAsync'].some((a) => (m.ps || []).some((p) => (p.a || []).includes(a)) && by(ns, a, PKG.event)))) push(n, '@Dependent (наблюдатель событий) ' + d.n + impl + tail, d.l, injTypes(d.di)); // @Observes — аннотация параметра
       for (const m of d.mem) {
         if (m.k !== 'method' && m.k !== 'field') continue;
         const prod = S.hasAnn(m.ann, 'Produces') && by(ns, 'Produces', PKG.cdi);
@@ -249,9 +251,6 @@ function beans(idx, q, taken) {
 }
 // ==================== конфигурация (задача 6) ====================
 const { norm } = require('./config');
-
-// пакет @RegisterRestClient: короткое имя подтверждается импортом файла (ns)
-const REST_CLIENT_PKG = ['org.eclipse.microprofile.rest.client.inject'];
 
 /** camelCase → kebab-case (SmallRye Config: pageSize → page-size). */
 const kebab = (s) => String(s).replace(/([a-z0-9])([A-Z])/g, '$1-$2').toLowerCase();
@@ -304,6 +303,7 @@ function propUsages(idx) {
     };
     for (const [a, argText, line] of n.props || []) {
       if (a === 'ConfigProperty') { // без имени ключа нет — это член @ConfigMapping (обрабатывается ниже)
+        if (!by(ns, 'ConfigProperty', PKG.config)) continue; // чужой @ConfigProperty из другого пакета — не MicroProfile Config
         const v = S.annArg(argText, 'name', 'value');
         if (v !== null) add(n, argValue(v, consts), '@ConfigProperty', line, ownerOf(line, a, argText));
       } else if (a === 'ConfigMapping') {
@@ -331,7 +331,7 @@ function propUsages(idx) {
     // @RegisterRestClient — не в n.props (PROP_ANN его не хранит): аннотация самого типа
     for (const d of n.decls) {
       const r = (d.ann || []).find((x) => x[0] === 'RegisterRestClient');
-      if (!r || !by(ns, 'RegisterRestClient', REST_CLIENT_PKG)) continue;
+      if (!r || !by(ns, 'RegisterRestClient', PKG.restClient)) continue;
       const ck = S.annArg(r[1], 'configKey');
       add(n, 'quarkus.rest-client.' + (ck === null ? '"' + d.f + '"' : argValue(ck, consts)) + '.url', '@RegisterRestClient', d.l, d.n);
     }
@@ -344,7 +344,7 @@ function entities(idx, q) {
   const consts = S.constTable(idx);
   const rows = [];
   for (const n of idx.nodes) for (const d of n.decls) {
-    const me = (d.ann || []).find((a) => a[0] === 'MongoEntity'); // MongoEntity есть в WATCH: импорт сохранён даже из чужого пакета
+    const me = (d.ann || []).find((a) => a[0] === 'MongoEntity' && by(n.ns, 'MongoEntity', PKG.mongo)); // импорт из чужого пакета (хранится в WATCH) опровергает имя
     if (!me) continue;
     const cv = me[1] ? S.annArg(me[1], 'collection') : null; // @MongoEntity(collection = "pets"); по умолчанию — имя типа
     const coll = (cv && S.evalStrings(cv, d.n, consts)[0]) || d.n;
@@ -511,6 +511,8 @@ checks.core = (chk) => {
   chk('quarkus: роль repository — implements PanacheRepository', role(['io.quarkus.hibernate.orm.panache.PanacheRepository'], 'class X implements PanacheRepository<Pet> {}') === 'repository');
   chk('quarkus: роль client — @RegisterRestClient', role(['org.eclipse.microprofile.rest.client.inject.RegisterRestClient'], '@RegisterRestClient interface X {}') === 'client');
   chk('quarkus: роль test — src/integrationTest', role([], 'class X {}', 'src/integrationTest/java/demo/XIT.java') === 'test');
+  chk('quarkus: чужие @RegisterRestClient и @MongoEntity ролей не дают', role(['org.foo.RegisterRestClient'], '@RegisterRestClient interface X {}') === 'interface' &&
+    role(['org.foo.MongoEntity'], '@MongoEntity class X {}') === 'class');
   const sp = ['%dev.quarkus.http.port', '%prod,dev.a.b', 'a.b'].map(splitProfile);
   chk('quarkus: профиль в ключе %dev.', sp[0].key === 'quarkus.http.port' && sp[0].profile === 'dev' && sp[1].profile === 'prod,dev' && sp[2].profile === null, JSON.stringify(sp));
   const b = { extensions: ['rest', 'rest-jackson', 'hibernate-orm-panache', 'flyway'] };
@@ -588,6 +590,9 @@ checks.beans = (chk) => {
   const ws = beans(idxOf(['jakarta.ws.rs.Produces', 'jakarta.ws.rs.core.MediaType', 'jakarta.enterprise.context.ApplicationScoped'],
     '@ApplicationScoped class Res {\n  @Produces(MediaType.TEXT_PLAIN) public String s() { return ""; }\n}\n'), '', new Set());
   chk('quarkus: beans — @Produces из jakarta.ws.rs не продюсер CDI', ws.length === 1 && ws[0].text === '@ApplicationScoped Res', texts(ws));
+  const obs = beans(idxOf(['jakarta.enterprise.event.Observes', 'jakarta.enterprise.context.ApplicationScoped'],
+    'class O {\n  void on(@Observes String e) {}\n}\n@ApplicationScoped class S {\n  void on(@Observes String e) {}\n}\n'), '', new Set());
+  chk('quarkus: beans — класс-наблюдатель без скоупа (@Observes на параметре)', obs.length === 2 && texts(obs).includes('@Dependent (наблюдатель событий) O') && texts(obs).includes('@ApplicationScoped S'), texts(obs));
 };
 
 checks.entities = (chk) => {
@@ -703,6 +708,8 @@ checks.config = (chk) => {
     !!get(rc2, 'quarkus.rest-client."demo.C".url'), JSON.stringify([rc, rc2]));
   const gv2 = rows([], 'class Y { String r() { return appConfig.getValue("app.v"); } }');
   chk('quarkus: config — getValue без импорта MicroProfile Config не печатается', !get(gv2, 'app.v'), JSON.stringify(gv2));
+  const fcp = rows(['org.acme.annotations.ConfigProperty'], 'class Z { @ConfigProperty(name = "app.z") String z; }');
+  chk('quarkus: config — чужой @ConfigProperty не печатается', !get(fcp, 'app.z'), JSON.stringify(fcp));
 };
 
 module.exports = { PKG, WATCH, TEST_ANN, SCOPE, fromAny, by, roleOf, infoLines, dataLines, endpoints, beans, propUsages, entities, entityDetails, listeners, selftest, checks };
