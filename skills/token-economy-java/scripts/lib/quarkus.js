@@ -86,10 +86,56 @@ function beans() { return []; }
 /** @returns {Array<{key, nkey, kind, p, l, owner}>} — тот же формат, что у Spring-части propUsages в jv.js */
 function propUsages() { return []; }
 // ==================== сущности (задача 4) ====================
-/** @returns {Array<{d, n, kind, coll, repos: []}>} — сущности вне JPA (MongoDB) */
-function entities() { return []; }
+/** @returns {Array<{d, n, kind: 'mongo', coll, repos: []}>} — сущности MongoDB (@MongoEntity); JPA печатает Spring-ветка */
+function entities(idx, q) {
+  const consts = S.constTable(idx);
+  const rows = [];
+  for (const n of idx.nodes) for (const d of n.decls) {
+    const me = (d.ann || []).find((a) => a[0] === 'MongoEntity'); // MongoEntity есть в WATCH: импорт сохранён даже из чужого пакета
+    if (!me) continue;
+    const cv = me[1] ? S.annArg(me[1], 'collection') : null; // @MongoEntity(collection = "pets"); по умолчанию — имя типа
+    const coll = (cv && S.evalStrings(cv, d.n, consts)[0]) || d.n;
+    rows.push({ d, n, kind: 'mongo', coll, repos: [] });
+  }
+  const lq = (q || '').toLowerCase();
+  return rows.filter((r) => !lq || r.d.n.toLowerCase().includes(lq) || (r.coll || '').toLowerCase().includes(lq));
+}
+
 /** @returns {{repos: Array, calls: string[], notes: string[]}} — Panache-репозитории с запросами, обращения к сущности, пометки полей */
-function entityDetails() { return { repos: [], calls: [], notes: [] }; }
+function entityDetails(idx, r) {
+  // владелец строки — как в propUsages (jv.js): ближайший decl, затем метод → Владелец#метод, иначе имя типа
+  const ownerOf = (n, line) => {
+    for (const d of n.decls) {
+      if (line < d.l || line > d.e) continue;
+      const m = d.mem.find((x) => x.k === 'method' && line >= x.l && line <= x.e);
+      return m ? `${d.n}#${m.n}` : d.n;
+    }
+    return '';
+  };
+  // репозитории Panache: любой decl с implements PanacheRepository<T> / PanacheMongoRepository<T> / …Base<T, Id>
+  const repos = [];
+  for (const n of idx.nodes) for (const d of n.decls) {
+    const m = (d.implT || []).map((t) => /Panache(?:Mongo)?Repository(?:Base)?\s*<\s*([\w.]+)\s*[,>]/.exec(t)).find(Boolean);
+    if (!m || m[1].split('.').pop() !== r.d.n) continue;
+    const queries = new Map();
+    for (const mm of d.mem) {
+      if (mm.k !== 'method') continue;
+      const pq = (n.pq || []).find((x) => x[0] === '' && mm.l <= x[3] && x[3] <= mm.e); // первый вызов запроса в теле метода
+      if (pq) queries.set(mm.l, pq[1] + '("' + pq[2] + '")');
+    }
+    repos.push({ d, n, queries });
+  }
+  // пометка: id унаследован от библиотечного PanacheEntity
+  const notes = (r.d.extT || []).some((t) => /PanacheEntity(Base)?/.test(t)) ? ['id Long  [PK]  (от PanacheEntity — библиотечный класс)'] : [];
+  // обращения к сущности: Pet.find(...) из любого файла и вызов без получателя в её собственном файле
+  const calls = [];
+  for (const n of idx.nodes) for (const x of n.pq || []) {
+    const [recv, meth, query, line] = x;
+    if (recv !== r.d.n && !(recv === '' && n === r.n)) continue;
+    calls.push(`${recv || r.d.n}.${meth}("${query}")  → ${ownerOf(n, line)}  ${n.p}:${line}`);
+  }
+  return { repos, calls, notes };
+}
 // ==================== слушатели (задача 5) ====================
 /** @returns {Array<{text, p, l}>} */
 function listeners() { return []; }
@@ -136,6 +182,29 @@ checks.core = (chk) => {
   const b = { extensions: ['rest', 'rest-jackson', 'hibernate-orm-panache', 'flyway'] };
   chk('quarkus: паспорт — REST и расширения', infoLines(b).join('\n').includes('quarkus-rest (реактивный)') && infoLines(b).join('\n').includes('расширения Quarkus: rest, rest-jackson, hibernate-orm-panache, flyway'));
   chk('quarkus: паспорт — данные', dataLines(b, [{ profile: 'default', key: 'quarkus.datasource.db-kind', value: 'postgresql' }]).join('') === 'данные: БД (db-kind): postgresql; миграции: flyway');
+};
+
+checks.entities = (chk) => {
+  const { parseJava } = require('./java');
+  const node = (p, src) => { const r = parseJava(src); return { p, decls: r.decls, pq: r.pq || [] }; };
+  const idx = { nodes: [
+    node('src/main/java/demo/Pet.java', 'package demo;\nimport io.quarkus.hibernate.orm.panache.PanacheEntity;\nimport jakarta.persistence.Entity;\nimport jakarta.persistence.Table;\n@Entity\n@Table(name = "pets")\npublic class Pet extends PanacheEntity {\n    public String name;\n}\n'),
+    node('src/main/java/demo/PetRepository.java', 'package demo;\nimport io.quarkus.hibernate.orm.panache.PanacheRepository;\npublic class PetRepository implements PanacheRepository<Pet> {\n    public Pet findByName(String name) { return find("name = ?1", name).firstResult(); }\n    public long countAll() { return count(); }\n    @jakarta.transaction.Transactional\n    public void upd(String s) { update("status = ?1", s); }\n}\n'),
+    node('src/main/java/demo/PetService.java', 'package demo;\npublic class PetService {\n    public java.util.List<Pet> alive() { return Pet.find("status = ?1", "alive").list(); }\n}\n'),
+    node('src/main/java/demo/PetDoc.java', 'package demo;\nimport io.quarkus.mongodb.panache.MongoEntity;\nimport io.quarkus.mongodb.panache.PanacheMongoEntity;\n@MongoEntity(collection = "pets")\npublic class PetDoc extends PanacheMongoEntity { public String name; }\n'),
+    node('src/main/java/demo/PetDocRepository.java', 'package demo;\nimport io.quarkus.mongodb.panache.PanacheMongoRepository;\npublic class PetDocRepository implements PanacheMongoRepository<PetDoc> {\n    public PetDoc byName(String n) { return find("name", n).firstResult(); }\n}\n')
+  ] };
+  const petNode = idx.nodes[0];
+  const mongo = entities(idx, '');
+  chk('quarkus: entities — только Mongo, JPA не дублируется', mongo.length === 1 && mongo[0].d.n === 'PetDoc' && mongo[0].kind === 'mongo' && mongo[0].coll === 'pets', JSON.stringify(mongo.map((r) => [r.d.n, r.coll])));
+  chk('quarkus: entities — фильтр по коллекции', entities(idx, 'PETS').some((r) => r.d.n === 'PetDoc'), JSON.stringify(entities(idx, 'PETS').map((r) => r.d.n)));
+  const det = entityDetails(idx, { d: petNode.decls[0], n: petNode });
+  chk('quarkus: entityDetails — репозиторий по имени сущности', det.repos.length === 1 && det.repos[0].d.n === 'PetRepository', JSON.stringify(det.repos.map((r) => r.d.n)));
+  const q = det.repos[0].queries;
+  chk('quarkus: entityDetails — запросы по строкам методов', q.size === 2 && [...q.values()].includes('find("name = ?1")') && [...q.values()].includes('update("status = ?1")'), JSON.stringify([...q.entries()]));
+  chk('quarkus: entityDetails — count() без строкового аргумента запроса не даёт', !det.repos[0].d.mem.some((m) => m.n === 'countAll' && q.has(m.l)), JSON.stringify([...q.entries()]));
+  chk('quarkus: entityDetails — пометка поля id от PanacheEntity', det.notes.length === 1 && det.notes[0] === 'id Long  [PK]  (от PanacheEntity — библиотечный класс)', JSON.stringify(det.notes));
+  chk('quarkus: entityDetails — активная запись Pet.find из другого файла', det.calls.some((c) => c.startsWith('Pet.find("status = ?1")  → PetService#alive')), JSON.stringify(det.calls));
 };
 
 module.exports = { PKG, WATCH, TEST_ANN, SCOPE, fromAny, by, roleOf, infoLines, dataLines, endpoints, beans, propUsages, entities, entityDetails, listeners, selftest, checks };
