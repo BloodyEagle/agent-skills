@@ -22,10 +22,10 @@
     },
     {
       "name": "token-economy-java",
-      "version": "1.4.0",
+      "version": "1.4.1",
       "updated": "2026-12-28",
       "files": 18,
-      "sha256": "ae0321c21b74c0c1ba9572b45e0145ade910aca38a32dab20b17368c42339d7b",
+      "sha256": "69137c3069dfa17b4659153409509ff7de63cd7039a39d60897c62ccdf8083a0",
       "requires": [
         "node>=18"
       ]

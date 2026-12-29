@@ -11,7 +11,7 @@ const { listFiles, readText, safePath, writeAtomic } = require('./fsx');
 const { parseJava } = require('./java');
 const Q = require('./quarkus');
 
-const VERSION = 2; // формат кэша и индекса; при смене разбора увеличить (v2: импорты ns, cdi/ems/pq, роли Quarkus)
+const VERSION = 3; // формат кэша и индекса; при смене разбора увеличить (v2: импорты ns, cdi/ems/pq, роли Quarkus; v3: роли по гейту roleOf — кэш от 1.4.0 пересобирается)
 const CACHE_DIR = '.jv-cache';
 const KIND_ORDER = ['h', 'i', 'u'];
 
